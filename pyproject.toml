@@ -66,7 +66,7 @@ dev = [
   "nb-cli >=1.7.4, <2.0.0",
   "pre-commit >=4.1.0, <5.0.0",
 ]
-deploy = ["gunicorn >=26.0.0, <27.0.0", "uvicorn >=0.18.0, <1.0.0"]
+deploy = ["gunicorn >=27.0.1, <28.0.0", "uvicorn >=0.18.0, <1.0.0"]
 
 # 仅供 nb-cli 使用（`nb orm ...`）：它自己拼启动脚本，只认 [tool.nonebot]，不走 bot.py。
 # 运行时的插件列表以 .env 的 PLUGINS / PLUGIN_DIRS 为准，改那边时记得同步这里，
