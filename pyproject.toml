@@ -1,6 +1,6 @@
 [project]
 name = "botfoochan"
-version = "1.8.1"
+version = "1.8.2"
 authors = [{ name = "StarHeartHunt", email = "starheart233@gmail.com" }]
 description = "Multi channel Mooncell bot"
 license = { text = "MIT" }
@@ -14,7 +14,8 @@ dependencies = [
   "rapidfuzz >=3.9.7, <4.0.0",
   "feedparser >=6.0.11, <7.0.0",
   "matplotlib >=3.8.0, <4.0.0",
-  "playwright >=1.38.0, <2.0.0",
+  # 1.65.3 仅发布到 PyPI，sidecar 还需要同版的 npm CLI 和微软基础镜像。
+  "playwright >=1.38.0, <1.65.3",
   "beautifulsoup4 >=4.12.3, <5.0.0",
   "pydantic-ai-slim[openai,anthropic] >=2.79.0, <3.0.0",
   # 1.7.4 起发送回执带上了 ext_info.ref_idx，官方 QQ 引用机器人的消息才对得上号
