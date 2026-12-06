@@ -5,13 +5,15 @@ import type { AdminOut } from '~/client'
 import { addAdmin, removeAdmin } from '~/client'
 import { listAdminsQuery } from '~/client/@pinia/colada.gen'
 
-const { data, error, isLoading, refetch } = useQuery(listAdminsQuery())
+const { data, error, isLoading, asyncStatus, refetch } = useQuery(listAdminsQuery())
 const { run, pending } = useAction()
 const me = useMe()
 
 const form = reactive({ login: '', note: '' })
 async function add() {
-  const result = await run(() => addAdmin({ body: { login: form.login.trim(), note: form.note.trim() }, throwOnError: true }), `已添加 ${form.login}`)
+  const login = form.login.trim()
+  if (!login || pending.value) return
+  const result = await run(() => addAdmin({ body: { login, note: form.note.trim() }, throwOnError: true }), `已添加 ${login}`)
   if (result) {
     form.login = ''
     form.note = ''
@@ -33,40 +35,83 @@ const columns: TableColumn<AdminOut>[] = [
 </script>
 
 <template>
-  <AppPage title="管理员" description="能登录后台的 GitHub 账号。.env 的 WEBUI__ADMINS 里的是兜底，这里删不掉。">
-    <UAlert v-if="error" color="error" variant="subtle" title="加载失败" :description="errorMessage(error)" />
+  <AppPage title="管理员">
+    <template #actions>
+      <UButton
+        icon="i-lucide-refresh-cw"
+        color="neutral"
+        variant="ghost"
+        size="sm"
+        aria-label="刷新"
+        :loading="asyncStatus === 'loading'"
+        @click="refetch()"
+      />
+    </template>
+
+    <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-circle-alert" title="加载失败" :description="errorMessage(error)" />
 
     <UCard>
-      <div class="flex flex-wrap items-end gap-3">
-        <UFormField label="GitHub 用户名">
-          <UInput v-model="form.login" placeholder="octocat" />
+      <form class="flex flex-wrap items-end gap-3" @submit.prevent="add">
+        <UFormField label="GitHub 用户名" class="w-full sm:w-56">
+          <UInput v-model="form.login" placeholder="octocat" icon="i-lucide-github" class="w-full" />
         </UFormField>
-        <UFormField label="备注" class="min-w-0 basis-64 flex-1">
+        <UFormField label="备注" class="min-w-0 flex-1 basis-56">
           <UInput v-model="form.note" placeholder="可选" class="w-full" />
         </UFormField>
-        <UButton label="添加" icon="i-lucide-user-plus" :loading="pending" :disabled="!form.login.trim()" @click="add" />
-      </div>
+        <UButton type="submit" label="添加" icon="i-lucide-user-plus" :loading="pending" :disabled="!form.login.trim()" />
+      </form>
     </UCard>
 
-    <USkeleton v-if="isLoading && !data" class="h-32" />
+    <USkeleton v-if="isLoading && !data" class="h-40 rounded-lg" />
+
     <UCard v-if="data" :ui="{ body: 'p-0 sm:p-0' }">
-      <UTable :data="data" :columns="columns">
+      <UTable :data="data" :columns="columns" empty="没有管理员">
         <template #login-cell="{ row }">
-          <a :href="`https://github.com/${row.original.login}`" target="_blank" rel="noopener" class="font-medium hover:underline">
-            {{ row.original.login }}
-          </a>
-          <UBadge v-if="me?.login.toLowerCase() === row.original.login" label="你" color="primary" variant="subtle" size="sm" class="ms-2" />
+          <div class="flex items-center gap-2.5">
+            <UAvatar
+              :src="`https://github.com/${row.original.login}.png?size=64`"
+              :alt="row.original.login"
+              size="xs"
+            />
+            <a
+              :href="`https://github.com/${row.original.login}`"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="font-medium text-highlighted hover:text-primary hover:underline"
+            >
+              {{ row.original.login }}
+            </a>
+            <UBadge v-if="me?.login.toLowerCase() === row.original.login" label="你" color="primary" variant="subtle" size="xs" />
+          </div>
         </template>
         <template #source-cell="{ row }">
-          <UBadge :label="row.original.source === 'env' ? '.env' : '后台添加'" :color="row.original.source === 'env' ? 'warning' : 'neutral'" variant="subtle" />
+          <UBadge
+            :label="row.original.source === 'env' ? '.env' : '数据库'"
+            :icon="row.original.source === 'env' ? 'i-lucide-file-code' : 'i-lucide-database'"
+            :color="row.original.source === 'env' ? 'warning' : 'neutral'"
+            variant="subtle"
+            size="sm"
+          />
+        </template>
+        <template #note-cell="{ row }">
+          <span v-if="row.original.note" class="text-sm text-default">{{ row.original.note }}</span>
+          <span v-else class="text-dimmed">—</span>
         </template>
         <template #added_at-cell="{ row }">
-          <span v-if="row.original.added_at" class="text-xs text-muted">{{ row.original.added_by }} · {{ formatDateTime(row.original.added_at) }}</span>
+          <div v-if="row.original.added_at" class="flex flex-col font-mono text-xs tabular-nums text-muted">
+            <span>{{ row.original.added_by }}</span>
+            <span class="text-[11px] text-dimmed">{{ formatDateTime(row.original.added_at) }}</span>
+          </div>
           <span v-else class="text-dimmed">—</span>
         </template>
         <template #actions-cell="{ row }">
           <div class="flex justify-end">
-            <ConfirmButton v-if="row.original.source === 'database'" :message="`移除管理员 ${row.original.login}？`" @confirm="remove(row.original.login)" />
+            <ConfirmButton
+              v-if="row.original.source === 'database'"
+              tooltip="移除管理员"
+              :message="`移除管理员 ${row.original.login}？`"
+              @confirm="remove(row.original.login)"
+            />
           </div>
         </template>
       </UTable>

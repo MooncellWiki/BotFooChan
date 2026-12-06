@@ -5,17 +5,27 @@ import type { JobInfo } from '~/client'
 import { controlJob } from '~/client'
 import { listJobsQuery } from '~/client/@pinia/colada.gen'
 
-const { data, error, isLoading, refetch } = useQuery(listJobsQuery())
+const { data, error, isLoading, asyncStatus, refetch } = useQuery(listJobsQuery())
 const { run } = useAction()
-const busy = ref<string | null>(null)
+const busyKey = ref<string | null>(null)
+const search = ref('')
+
+const filtered = computed(() => {
+  const q = search.value.trim().toLowerCase()
+  const list = data.value ?? []
+  if (!q) return list
+  return list.filter(j => [j.name, j.id, j.func, j.trigger].some(s => s.toLowerCase().includes(q)))
+})
 
 async function act(job: JobInfo, action: 'run' | 'pause' | 'resume') {
-  busy.value = job.id
-  const label = { run: '已安排立即执行', pause: '已暂停', resume: '已恢复' }[action]
-  const result = await run(() => controlJob({ path: { job_id: job.id, action }, throwOnError: true }), `${job.name}：${label}`)
-  busy.value = null
+  busyKey.value = `${job.id}:${action}`
+  const label = { run: '已安排执行', pause: '已暂停', resume: '已恢复' }[action]
+  const result = await run(() => controlJob({ path: { job_id: job.id, action }, throwOnError: true }), `${job.name} ${label}`)
+  busyKey.value = null
   if (result) await refetch()
 }
+
+const isJobBusy = (jobId: string) => Boolean(busyKey.value?.startsWith(`${jobId}:`))
 
 const columns: TableColumn<JobInfo>[] = [
   { accessorKey: 'name', header: '任务' },
@@ -26,16 +36,31 @@ const columns: TableColumn<JobInfo>[] = [
 </script>
 
 <template>
-  <AppPage title="定时任务" description="apscheduler 里登记的定时任务。暂停只在这次运行期间有效，重启后按代码里的设置恢复。">
+  <AppPage title="定时任务">
     <template #actions>
-      <UButton icon="i-lucide-refresh-cw" color="neutral" variant="ghost" aria-label="刷新" @click="refetch()" />
+      <UInput v-model="search" placeholder="搜索…" icon="i-lucide-search" class="w-full sm:w-52">
+        <template v-if="search" #trailing>
+          <UButton icon="i-lucide-x" color="neutral" variant="link" size="xs" aria-label="清空" @click="search = ''" />
+        </template>
+      </UInput>
+      <UButton
+        icon="i-lucide-refresh-cw"
+        color="neutral"
+        variant="ghost"
+        size="sm"
+        aria-label="刷新"
+        :loading="asyncStatus === 'loading'"
+        @click="refetch()"
+      />
     </template>
-    <UAlert v-if="error" color="error" variant="subtle" title="加载失败" :description="errorMessage(error)" />
-    <USkeleton v-if="isLoading && !data" class="h-48" />
+
+    <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-circle-alert" title="加载失败" :description="errorMessage(error)" />
+    <USkeleton v-if="isLoading && !data" class="h-48 rounded-lg" />
+
     <UCard v-if="data" :ui="{ body: 'p-0 sm:p-0' }">
-      <UTable :data="data" :columns="columns" empty="没有定时任务">
+      <UTable :data="filtered" :columns="columns" :empty="search ? '没有匹配的任务' : '没有定时任务'">
         <template #name-cell="{ row }">
-          <p class="font-medium">
+          <p class="font-medium text-highlighted">
             {{ row.original.name }}
           </p>
           <p class="max-w-md truncate font-mono text-xs text-dimmed" :title="row.original.func">
@@ -43,16 +68,28 @@ const columns: TableColumn<JobInfo>[] = [
           </p>
         </template>
         <template #trigger-cell="{ row }">
-          <code class="text-xs">{{ row.original.trigger }}</code>
+          <code class="rounded bg-elevated px-1.5 py-0.5 text-xs text-muted">{{ row.original.trigger }}</code>
         </template>
         <template #next_run_time-cell="{ row }">
-          <span v-if="row.original.next_run_time" class="text-xs">{{ formatDateTime(row.original.next_run_time) }}</span>
-          <UBadge v-else-if="row.original.pending" label="调度器未启动" color="neutral" variant="subtle" />
-          <UBadge v-else label="已暂停" color="warning" variant="subtle" icon="i-lucide-pause" />
+          <div v-if="row.original.next_run_time" class="flex flex-col">
+            <span class="font-mono text-xs tabular-nums text-highlighted">{{ formatDateTime(row.original.next_run_time) }}</span>
+            <span class="text-[11px] text-dimmed">{{ formatRelativeTime(row.original.next_run_time) }}</span>
+          </div>
+          <UBadge v-else-if="row.original.pending" label="未启动" color="neutral" variant="subtle" size="sm" />
+          <UBadge v-else label="已暂停" color="warning" variant="subtle" icon="i-lucide-pause" size="sm" />
         </template>
         <template #actions-cell="{ row }">
           <div class="flex justify-end gap-1">
-            <UButton label="立即执行" icon="i-lucide-play" size="xs" color="neutral" variant="ghost" :loading="busy === row.original.id" @click="act(row.original, 'run')" />
+            <UButton
+              label="立即执行"
+              icon="i-lucide-play"
+              size="xs"
+              color="primary"
+              variant="ghost"
+              :loading="busyKey === `${row.original.id}:run`"
+              :disabled="isJobBusy(row.original.id) && busyKey !== `${row.original.id}:run`"
+              @click="act(row.original, 'run')"
+            />
             <UButton
               v-if="row.original.next_run_time"
               label="暂停"
@@ -60,9 +97,21 @@ const columns: TableColumn<JobInfo>[] = [
               size="xs"
               color="neutral"
               variant="ghost"
+              :loading="busyKey === `${row.original.id}:pause`"
+              :disabled="isJobBusy(row.original.id) && busyKey !== `${row.original.id}:pause`"
               @click="act(row.original, 'pause')"
             />
-            <UButton v-else label="恢复" icon="i-lucide-play-circle" size="xs" color="neutral" variant="ghost" @click="act(row.original, 'resume')" />
+            <UButton
+              v-else
+              label="恢复"
+              icon="i-lucide-play-circle"
+              size="xs"
+              color="success"
+              variant="ghost"
+              :loading="busyKey === `${row.original.id}:resume`"
+              :disabled="isJobBusy(row.original.id) && busyKey !== `${row.original.id}:resume`"
+              @click="act(row.original, 'resume')"
+            />
           </div>
         </template>
       </UTable>

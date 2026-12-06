@@ -1,13 +1,29 @@
 <script setup lang="ts">
 import type { TableColumn } from '@nuxt/ui'
 import { useQuery } from '@pinia/colada'
-import type { ModelOut, ProviderIn, ProviderOut } from '~/client'
+import type { ModelOut, ModelTestResult, ProviderIn, ProviderOut } from '~/client'
 import { deleteModel, deleteProvider, listRemoteModels, putModel, putProvider, testModel } from '~/client'
 import { getLlmQuery } from '~/client/@pinia/colada.gen'
 
-const { data, error, isLoading, refetch } = useQuery(getLlmQuery())
+const { data, error, isLoading, asyncStatus, refetch } = useQuery(getLlmQuery())
 const { run, pending } = useAction()
 const toast = useToast()
+
+const search = ref('')
+const filteredProviders = computed(() => {
+  const q = search.value.trim().toLowerCase()
+  const list = data.value?.providers ?? []
+  if (!q) return list
+  return list.filter(p => [p.name, p.base_url, p.api_type ?? ''].some(s => s.toLowerCase().includes(q)))
+})
+const filteredModels = computed(() => {
+  const q = search.value.trim().toLowerCase()
+  const list = data.value?.models ?? []
+  if (!q) return list
+  return list.filter(m =>
+    [m.alias, m.provider, m.name, m.resolved_api_type ?? '', ...m.routes].some(s => s.toLowerCase().includes(q)),
+  )
+})
 
 const AUTO = '__auto__'
 const apiTypeItems = computed(() => [
@@ -45,6 +61,7 @@ function openProvider(provider?: ProviderOut) {
 }
 
 async function saveProvider() {
+  if (!providerForm.value.name.trim() || !providerForm.value.base_url.trim()) return
   const result = await run(() => putProvider({
     path: { name: providerForm.value.name.trim() },
     body: {
@@ -91,11 +108,18 @@ async function fetchRemote() {
   const result = await run(() => listRemoteModels({ path: { name: modelForm.value.provider }, throwOnError: true }))
   fetchingRemote.value = false
   if (!result) return
-  if (result.data.error) toast.add({ title: '拉取失败', description: result.data.error, color: 'error' })
+  if (result.data.error) {
+    toast.add({ title: '拉取失败', description: result.data.error, color: 'error' })
+    return
+  }
   remoteModels.value = result.data.models ?? []
+  if (remoteModels.value.length) {
+    toast.add({ title: `已拉取 ${remoteModels.value.length} 个模型`, color: 'success', icon: 'i-lucide-check', duration: 2000 })
+  }
 }
 
 async function saveModel() {
+  if (!modelForm.value.alias.trim() || !modelForm.value.provider || !modelForm.value.name.trim()) return
   const result = await run(() => putModel({
     path: { alias: modelForm.value.alias.trim() },
     body: {
@@ -117,12 +141,15 @@ async function removeModel(alias: string) {
 }
 
 const testing = ref<string | null>(null)
+const testResults = reactive<Record<string, ModelTestResult>>({})
+
 async function test(alias: string) {
   testing.value = alias
   const result = await run(() => testModel({ path: { alias }, throwOnError: true }))
   testing.value = null
   if (!result) return
   const r = result.data
+  testResults[alias] = r
   toast.add(r.ok
     ? { title: `${alias} 正常（${r.latency_ms} ms）`, description: r.output, color: 'success', icon: 'i-lucide-circle-check' }
     : { title: `${alias} 调用失败`, description: r.error, color: 'error', icon: 'i-lucide-circle-alert', duration: 10000 })
@@ -148,42 +175,79 @@ const modelColumns: TableColumn<ModelOut>[] = [
 </script>
 
 <template>
-  <AppPage title="模型" description="服务商（地址和 API Key）与模型别名。各功能具体用哪个模型在「模型路由」里选。">
-    <UAlert v-if="error" color="error" variant="subtle" title="加载失败" :description="errorMessage(error)" />
-    <USkeleton v-if="isLoading && !data" class="h-64" />
+  <AppPage title="模型">
+    <template #actions>
+      <UInput
+        v-model="search"
+        placeholder="搜索…"
+        icon="i-lucide-search"
+        class="w-full sm:w-60"
+      >
+        <template v-if="search" #trailing>
+          <UButton icon="i-lucide-x" color="neutral" variant="link" size="xs" aria-label="清空" @click="search = ''" />
+        </template>
+      </UInput>
+      <UButton
+        icon="i-lucide-refresh-cw"
+        color="neutral"
+        variant="ghost"
+        size="sm"
+        aria-label="刷新"
+        :loading="asyncStatus === 'loading'"
+        @click="refetch()"
+      />
+    </template>
+
+    <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-circle-alert" title="加载失败" :description="errorMessage(error)" />
+    <USkeleton v-if="isLoading && !data" class="h-64 rounded-lg" />
 
     <template v-if="data">
       <UCard :ui="{ body: 'p-0 sm:p-0' }">
         <template #header>
-          <div class="flex items-center justify-between">
-            <h2 class="font-semibold">
-              服务商
-            </h2>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <UIcon name="i-lucide-server" class="size-4 text-primary" />
+              <h2 class="font-semibold text-highlighted">
+                服务商
+              </h2>
+              <UBadge :label="`${data.providers.length}`" color="neutral" variant="subtle" size="sm" />
+            </div>
             <UButton label="添加服务商" icon="i-lucide-plus" size="sm" @click="openProvider()" />
           </div>
         </template>
-        <UTable :data="data.providers" :columns="providerColumns" empty="还没有服务商">
+        <UTable :data="filteredProviders" :columns="providerColumns" :empty="search ? '没有匹配的服务商' : '还没有服务商'">
           <template #name-cell="{ row }">
-            <span class="font-medium">{{ row.original.name }}</span>
+            <span class="font-medium text-highlighted">{{ row.original.name }}</span>
           </template>
           <template #base_url-cell="{ row }">
-            <code class="text-xs">{{ row.original.base_url }}</code>
-            <UBadge v-if="row.original.proxy" label="代理" color="neutral" variant="subtle" size="sm" class="ms-1" />
+            <div class="flex flex-wrap items-center gap-1.5">
+              <code class="text-xs text-muted">{{ row.original.base_url }}</code>
+              <UTooltip v-if="row.original.proxy" :text="`代理：${row.original.proxy}`">
+                <UBadge label="代理" icon="i-lucide-globe" color="info" variant="subtle" size="sm" />
+              </UTooltip>
+            </div>
           </template>
           <template #api_key-cell="{ row }">
-            <UBadge v-if="row.original.api_key" label="已设置" color="success" variant="subtle" />
-            <UBadge v-else label="未设置" color="error" variant="subtle" />
+            <UBadge v-if="row.original.api_key" label="已设置" icon="i-lucide-key-round" color="success" variant="subtle" size="sm" />
+            <UBadge v-else label="未设置" icon="i-lucide-triangle-alert" color="error" variant="subtle" size="sm" />
           </template>
           <template #api_type-cell="{ row }">
-            {{ row.original.api_type ?? '自动' }}
+            <UBadge :label="row.original.api_type ?? '自动'" color="neutral" variant="outline" size="sm" />
           </template>
           <template #models-cell="{ row }">
-            <span class="text-muted">{{ row.original.models.length }} 个</span>
+            <span class="font-mono text-xs tabular-nums text-muted">{{ row.original.models.length }} 个</span>
           </template>
           <template #actions-cell="{ row }">
             <div class="flex justify-end gap-1">
-              <UButton icon="i-lucide-pencil" color="neutral" variant="ghost" size="sm" aria-label="编辑" @click="openProvider(row.original)" />
-              <ConfirmButton :message="`删除服务商 ${row.original.name}？`" @confirm="removeProvider(row.original.name)" />
+              <UTooltip text="编辑服务商">
+                <UButton icon="i-lucide-pencil" color="neutral" variant="ghost" size="sm" aria-label="编辑" @click="openProvider(row.original)" />
+              </UTooltip>
+              <ConfirmButton
+                :message="row.original.models.length ? `服务商 ${row.original.name} 正被 ${row.original.models.join('、')} 使用，需先解除引用` : `删除服务商 ${row.original.name}？`"
+                :disabled="Boolean(row.original.models.length)"
+                :tooltip="row.original.models.length ? '还有模型正在使用该服务商' : '删除服务商'"
+                @confirm="removeProvider(row.original.name)"
+              />
             </div>
           </template>
         </UTable>
@@ -191,38 +255,81 @@ const modelColumns: TableColumn<ModelOut>[] = [
 
       <UCard :ui="{ body: 'p-0 sm:p-0' }">
         <template #header>
-          <div class="flex items-center justify-between">
-            <h2 class="font-semibold">
-              模型
-            </h2>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <UIcon name="i-lucide-brain-circuit" class="size-4 text-primary" />
+              <h2 class="font-semibold text-highlighted">
+                模型
+              </h2>
+              <UBadge :label="`${data.models.length}`" color="neutral" variant="subtle" size="sm" />
+            </div>
             <UButton label="添加模型" icon="i-lucide-plus" size="sm" :disabled="!data.providers.length" @click="openModel()" />
           </div>
         </template>
-        <UTable :data="data.models" :columns="modelColumns" empty="还没有模型">
+        <UTable :data="filteredModels" :columns="modelColumns" :empty="search ? '没有匹配的模型' : '还没有模型'">
           <template #alias-cell="{ row }">
-            <span class="font-medium">{{ row.original.alias }}</span>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="font-medium text-highlighted">{{ row.original.alias }}</span>
+              <UTooltip
+                v-if="testResults[row.original.alias]"
+                :text="testResults[row.original.alias]!.ok ? testResults[row.original.alias]!.output : testResults[row.original.alias]!.error"
+              >
+                <UBadge
+                  :label="testResults[row.original.alias]!.ok ? `${testResults[row.original.alias]!.latency_ms}ms` : '不通'"
+                  :icon="testResults[row.original.alias]!.ok ? 'i-lucide-check' : 'i-lucide-x'"
+                  :color="testResults[row.original.alias]!.ok ? 'success' : 'error'"
+                  variant="subtle"
+                  size="xs"
+                />
+              </UTooltip>
+            </div>
+          </template>
+          <template #provider-cell="{ row }">
+            <UBadge :label="row.original.provider" color="neutral" variant="subtle" size="sm" />
           </template>
           <template #name-cell="{ row }">
-            <code class="text-xs">{{ row.original.name }}</code>
+            <code class="text-xs text-highlighted">{{ row.original.name }}</code>
           </template>
           <template #resolved_api_type-cell="{ row }">
-            {{ row.original.resolved_api_type ?? '—' }}
-            <span v-if="!row.original.api_type" class="text-xs text-dimmed">（自动）</span>
+            <span class="text-xs">{{ row.original.resolved_api_type ?? '—' }}</span>
+            <span v-if="!row.original.api_type" class="text-[11px] text-dimmed">（自动）</span>
           </template>
           <template #supports_vision-cell="{ row }">
-            <UIcon v-if="row.original.supports_vision" name="i-lucide-check" class="text-success" />
+            <UTooltip v-if="row.original.supports_vision" text="支持视觉输入">
+              <UBadge label="支持" icon="i-lucide-eye" color="success" variant="subtle" size="xs" />
+            </UTooltip>
             <span v-else class="text-dimmed">—</span>
           </template>
           <template #routes-cell="{ row }">
-            <div class="flex flex-wrap gap-1">
-              <UBadge v-for="r in row.original.routes" :key="r" :label="r" color="neutral" variant="subtle" size="sm" />
+            <div v-if="row.original.routes.length" class="flex flex-wrap gap-1">
+              <ULink v-for="r in row.original.routes" :key="r" to="/llm/routes">
+                <UBadge :label="r" color="primary" variant="subtle" size="xs" class="transition-opacity hover:opacity-80" />
+              </ULink>
             </div>
+            <span v-else class="text-xs text-dimmed">未使用</span>
           </template>
           <template #actions-cell="{ row }">
             <div class="flex justify-end gap-1">
-              <UButton icon="i-lucide-play" color="neutral" variant="ghost" size="sm" aria-label="测试" :loading="testing === row.original.alias" @click="test(row.original.alias)" />
-              <UButton icon="i-lucide-pencil" color="neutral" variant="ghost" size="sm" aria-label="编辑" @click="openModel(row.original)" />
-              <ConfirmButton :message="`删除模型 ${row.original.alias}？`" @confirm="removeModel(row.original.alias)" />
+              <UTooltip text="测试连通性">
+                <UButton
+                  icon="i-lucide-play"
+                  color="primary"
+                  variant="ghost"
+                  size="sm"
+                  aria-label="测试"
+                  :loading="testing === row.original.alias"
+                  @click="test(row.original.alias)"
+                />
+              </UTooltip>
+              <UTooltip text="编辑模型">
+                <UButton icon="i-lucide-pencil" color="neutral" variant="ghost" size="sm" aria-label="编辑" @click="openModel(row.original)" />
+              </UTooltip>
+              <ConfirmButton
+                :message="`删除模型 ${row.original.alias}？`"
+                :disabled="Boolean(row.original.routes.length)"
+                :tooltip="row.original.routes.length ? '仍有功能路由引用此模型' : '删除模型'"
+                @confirm="removeModel(row.original.alias)"
+              />
             </div>
           </template>
         </UTable>
@@ -231,11 +338,11 @@ const modelColumns: TableColumn<ModelOut>[] = [
 
     <UModal v-model:open="providerOpen" :title="providerEditing ? `编辑服务商 ${providerForm.name}` : '添加服务商'">
       <template #body>
-        <div class="grid gap-4">
+        <form id="provider-form" class="grid gap-4" @submit.prevent="saveProvider">
           <UFormField v-if="!providerEditing" label="名称" required>
-            <UInput v-model="providerForm.name" placeholder="如 deepseek" class="w-full" />
+            <UInput v-model="providerForm.name" placeholder="deepseek" class="w-full" />
           </UFormField>
-          <UFormField label="地址" description="OpenAI 兼容接口地址；Anthropic 协议填服务商的 Anthropic 地址" required>
+          <UFormField label="地址" required>
             <UInput v-model="providerForm.base_url" placeholder="https://api.deepseek.com" class="w-full" />
           </UFormField>
           <UFormField label="API Key">
@@ -258,21 +365,21 @@ const modelColumns: TableColumn<ModelOut>[] = [
           <UFormField label="代理">
             <UInput v-model="providerForm.proxy" placeholder="http://127.0.0.1:7890" class="w-full" />
           </UFormField>
-        </div>
+        </form>
       </template>
       <template #footer>
         <div class="flex w-full justify-end gap-2">
           <UButton label="取消" color="neutral" variant="ghost" @click="providerOpen = false" />
-          <UButton label="保存" :loading="pending" :disabled="!providerForm.name || !providerForm.base_url" @click="saveProvider" />
+          <UButton type="submit" form="provider-form" label="保存" icon="i-lucide-save" :loading="pending" :disabled="!providerForm.name.trim() || !providerForm.base_url.trim()" />
         </div>
       </template>
     </UModal>
 
     <UModal v-model:open="modelOpen" :title="modelEditing ? `编辑模型 ${modelForm.alias}` : '添加模型'">
       <template #body>
-        <div class="grid gap-4">
-          <UFormField v-if="!modelEditing" label="别名" description="各功能按别名引用模型" required>
-            <UInput v-model="modelForm.alias" placeholder="如 deepseek-flash" class="w-full" />
+        <form id="model-form" class="grid gap-4" @submit.prevent="saveModel">
+          <UFormField v-if="!modelEditing" label="别名" required>
+            <UInput v-model="modelForm.alias" placeholder="deepseek-flash" class="w-full" />
           </UFormField>
           <UFormField label="服务商" required>
             <USelect v-model="modelForm.provider" :items="(data?.providers ?? []).map(p => p.name)" class="w-full" />
@@ -284,27 +391,27 @@ const modelColumns: TableColumn<ModelOut>[] = [
                 v-model="modelForm.name"
                 :items="remoteModels"
                 create-item
-                class="w-full"
+                class="min-w-0 flex-1"
                 @create="(item: string) => (modelForm.name = item)"
               />
-              <UInput v-else v-model="modelForm.name" placeholder="服务商那边的模型名" class="w-full" />
+              <UInput v-else v-model="modelForm.name" placeholder="模型名" class="min-w-0 flex-1" />
               <UButton label="拉取列表" icon="i-lucide-download" color="neutral" variant="outline" :loading="fetchingRemote" :disabled="!modelForm.provider" @click="fetchRemote" />
             </div>
           </UFormField>
           <div class="grid gap-4 sm:grid-cols-2">
-            <UFormField label="协议" description="覆写服务商的设置">
+            <UFormField label="协议">
               <USelect v-model="modelForm.api_type" :items="apiTypeItems" class="w-full" />
             </UFormField>
-            <UFormField label="看图" description="覆写服务商的设置">
+            <UFormField label="看图">
               <USelect v-model="modelForm.vision" :items="visionItems" class="w-full" />
             </UFormField>
           </div>
-        </div>
+        </form>
       </template>
       <template #footer>
         <div class="flex w-full justify-end gap-2">
           <UButton label="取消" color="neutral" variant="ghost" @click="modelOpen = false" />
-          <UButton label="保存" :loading="pending" :disabled="!modelForm.alias || !modelForm.provider || !modelForm.name" @click="saveModel" />
+          <UButton type="submit" form="model-form" label="保存" icon="i-lucide-save" :loading="pending" :disabled="!modelForm.alias.trim() || !modelForm.provider || !modelForm.name.trim()" />
         </div>
       </template>
     </UModal>

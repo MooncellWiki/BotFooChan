@@ -1,14 +1,16 @@
 <script setup lang="ts">
 definePageMeta({ layout: false })
 
+useHead({ title: '登录 - BotFooChan' })
+
 const route = useRoute()
 const config = useRuntimeConfig()
 
 const ERRORS: Record<string, string> = {
-  denied: '你取消了 GitHub 授权',
-  expired: '登录超时了，再试一次',
-  github: 'GitHub 那边出错了，稍后再试',
-  unavailable: '后台没有配置 GitHub OAuth，现在登录不了',
+  denied: '已取消 GitHub 授权',
+  expired: '登录超时，请重试',
+  github: 'GitHub 授权出错，请稍后再试',
+  unavailable: '后台未配置 GitHub OAuth',
 }
 
 const error = computed(() => {
@@ -16,7 +18,7 @@ const error = computed(() => {
   if (typeof code !== 'string') return null
   if (code === 'forbidden') {
     const login = typeof route.query.login === 'string' ? route.query.login : ''
-    return `GitHub 账号 ${login} 不在管理员名单里`
+    return `${login} 不在管理员名单内`
   }
   return ERRORS[code] ?? '登录失败'
 })
@@ -33,28 +35,48 @@ const loginHref = computed(() => {
 </script>
 
 <template>
-  <div class="flex min-h-svh items-center justify-center p-4">
-    <UPageCard
-      class="w-full max-w-sm"
-      icon="i-lucide-bot"
-      title="BotFooChan 管理后台"
-      description="用 GitHub 账号登录，只有管理员名单里的账号能进来。"
-    >
-      <UAlert
-        v-if="error"
-        color="error"
-        variant="subtle"
-        icon="i-lucide-circle-alert"
-        :title="error"
-      />
-      <UButton
-        :to="loginHref"
-        external
-        block
-        size="lg"
-        icon="i-lucide-github"
-        label="用 GitHub 登录"
-      />
-    </UPageCard>
+  <div class="login-backdrop relative flex min-h-svh flex-col items-center justify-center p-4">
+    <div class="absolute top-4 right-4">
+      <UColorModeButton color="neutral" variant="ghost" />
+    </div>
+
+    <div class="w-full max-w-sm">
+      <UCard
+        class="shadow-lg ring-1 ring-default/80 backdrop-blur-sm"
+        :ui="{ body: 'p-6 sm:p-7' }"
+      >
+        <div class="flex flex-col items-center text-center">
+          <div class="mb-4 flex size-13 items-center justify-center rounded-2xl bg-primary/12 text-primary shadow-xs ring-1 ring-inset ring-primary/25">
+            <UIcon name="i-lucide-bot" class="size-7" />
+          </div>
+          <h1 class="text-xl font-semibold tracking-tight text-highlighted">
+            BotFooChan
+          </h1>
+          <p class="mt-1 text-sm text-muted">
+            管理员登录
+          </p>
+        </div>
+
+        <UAlert
+          v-if="error"
+          class="mt-5"
+          color="error"
+          variant="subtle"
+          icon="i-lucide-circle-alert"
+          :title="error"
+        />
+
+        <div class="mt-6">
+          <UButton
+            :to="loginHref"
+            external
+            block
+            size="lg"
+            icon="i-lucide-github"
+            label="使用 GitHub 登录"
+          />
+        </div>
+      </UCard>
+    </div>
   </div>
 </template>
