@@ -64,6 +64,7 @@ async def process_pdf(url: str) -> str | None:
         with tempfile.NamedTemporaryFile(suffix=".pdf") as temp_file:
             temp_filename = temp_file.name
             temp_file.write(pdf_bytes.getvalue())
+            temp_file.flush()
 
             doc: pymupdf.Document | None = None
             try:

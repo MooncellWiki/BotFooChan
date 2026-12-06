@@ -29,7 +29,7 @@ class ScopedConfig(BaseModel):
     max_tokens: int | None = Field(default=None, gt=1)
     """单次回答的最大 token 数；anthropic 协议不设时只有 4096，长回答会被截断"""
     web_search: bool = False
-    """启用服务商内置的联网搜索（仅 anthropic 协议能用，见 providers.llm）"""
+    """启用服务商内置的联网搜索（需模型与调用协议支持，见 providers.llm）"""
     max_images: int = Field(default=4, ge=0)
     """单次最多交给模型几张图片（仅对支持图片输入的模型生效），0 为不看图"""
     render_image: bool = True

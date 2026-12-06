@@ -83,6 +83,20 @@ class ModelEndpoint(BaseModel):
         return "chat"
 
     @property
+    def supports_web_search(self) -> bool:
+        """是否为这条路由挂载服务商内置的联网搜索工具。"""
+        match self.resolved_api_type:
+            case "anthropic":
+                return True
+            case "responses":
+                return not self.is_deepseek_official or self.name in {
+                    "deepseek-flash",
+                    "deepseek-v4-pro",
+                }
+            case "chat":
+                return False
+
+    @property
     def supports_vision(self) -> bool:
         """是否接受图片输入。
 

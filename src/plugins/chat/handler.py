@@ -267,7 +267,10 @@ async def handle(bot: Bot, event: Event, msg: UniMessage) -> None:
     agent = create_agent(
         endpoint,
         instructions=INSTRUCTIONS.format(
-            name=name, search=SEARCH_HINT if chat_config.web_search else ""
+            name=name,
+            search=SEARCH_HINT
+            if chat_config.web_search and endpoint.supports_web_search
+            else "",
         )
         + (f"\n\n补充人设：\n{chat_config.prompt}" if chat_config.prompt else ""),
         settings=chat_config.model_settings(),

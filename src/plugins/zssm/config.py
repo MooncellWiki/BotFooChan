@@ -13,7 +13,7 @@ class Config(BaseModel):
     """模型引用：模型注册表里的别名，或 '服务商:模型名'。
     图片直接交给它看，所以要选支持图片输入的模型（DeepSeek 官方只有 Flash 系）"""
     zssm_ai_web_search: bool = False
-    """启用服务商内置的联网搜索（仅 anthropic 协议能用，见 providers.llm）"""
+    """启用服务商内置的联网搜索（需模型与调用协议支持，见 providers.llm）"""
     zssm_context_size: int = Field(default=8, ge=0)
     """预先附带的、被解释消息之前的聊天记录条数；更早的由模型用工具自己翻，0 为不附带"""
 

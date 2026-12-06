@@ -16,7 +16,7 @@
     "gen": "openapi-ts"
   },
   "dependencies": {
-    "@iconify-json/lucide": "^1.2.163",
+    "@iconify-json/lucide": "^1.2.164",
     "@nuxt/ui": "^4.13.1",
     "@pinia/colada": "^1.4.9",
     "@pinia/colada-nuxt": "^1.2.1",
@@ -31,6 +31,6 @@
     "@types/node": "^26.6.11",
     "eslint": "^10.16.0",
     "typescript": "^6.0.3",
-    "vue-tsc": "^3.3.14"
+    "vue-tsc": "^3.4.0"
   }
 }
