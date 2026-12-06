@@ -18,7 +18,7 @@
   "dependencies": {
     "@iconify-json/lucide": "^1.2.164",
     "@nuxt/ui": "^4.13.1",
-    "@pinia/colada": "^1.4.9",
+    "@pinia/colada": "^2.0.0",
     "@pinia/colada-nuxt": "^1.2.1",
     "@pinia/nuxt": "^1.0.3",
     "nuxt": "^4.7.1",
