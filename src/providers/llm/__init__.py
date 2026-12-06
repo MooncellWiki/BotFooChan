@@ -2,14 +2,11 @@
 
 项目内插件的模型调用统一通过本 provider 创建 Agent：
 
-- DeepSeek 官方 API 在模型支持时走 OpenAI Responses API 兼容协议
-- 其他 OpenAI 兼容服务（硅基流动、OpenRouter 等）走 chat completions 协议
-- ``api_type="anthropic"`` 可切到 Anthropic Messages 兼容协议（DeepSeek 官方为
-  ``/anthropic`` 端点），不支持 penalty 类参数，且未设 max_tokens 时默认 4096
+- DeepSeek 官方默认走 Anthropic Messages（``/anthropic/v1/messages``）
+- 其他服务默认走 Chat Completions，也可显式配置 Responses 或 Anthropic Messages
 
-三种协议都能传图片（模型本身支持的前提下）。内置联网搜索可用于 Anthropic
-和支持搜索工具的 Responses 端点。DeepSeek 官方 Responses 下，Flash 使用
-``deepseek_web_search``，V4 Pro 使用 ``web_search``。
+三种协议都能传图片（模型本身支持的前提下）。内置联网搜索可用于支持搜索工具的
+Anthropic 和 Responses 端点。
 
 服务商与模型的注册方式见 :mod:`.config`。
 """
@@ -28,7 +25,6 @@ from pydantic_ai.capabilities import AbstractCapability, NativeTool
 from pydantic_ai.messages import ModelMessage, ModelResponse, ThinkingPart
 from pydantic_ai.models import Model
 from pydantic_ai.models.anthropic import AnthropicModel
-from pydantic_ai.models.deepseek import DeepSeekResponsesModel
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIResponsesModel
 from pydantic_ai.native_tools import WebSearchTool
 from pydantic_ai.output import OutputSpec
@@ -86,24 +82,23 @@ def get_model(endpoint: ModelEndpoint) -> Model:
                 http_client=http_client,
             ),
         )
-    else:
-        if endpoint.is_deepseek_official:
-            openai_provider = DeepSeekProvider(
+    elif endpoint.is_deepseek_official:
+        model = OpenAIChatModel(
+            endpoint.name,
+            provider=DeepSeekProvider(
                 api_key=endpoint.api_key, http_client=http_client
-            )
-            model_cls = (
-                DeepSeekResponsesModel if api_type == "responses" else OpenAIChatModel
-            )
-        else:
-            openai_provider = OpenAIProvider(
+            ),
+        )
+    else:
+        model_cls = OpenAIResponsesModel if api_type == "responses" else OpenAIChatModel
+        model = model_cls(
+            endpoint.name,
+            provider=OpenAIProvider(
                 base_url=endpoint.base_url,
                 api_key=endpoint.api_key,
                 http_client=http_client,
-            )
-            model_cls = (
-                OpenAIResponsesModel if api_type == "responses" else OpenAIChatModel
-            )
-        model = model_cls(endpoint.name, provider=openai_provider)
+            ),
+        )
 
     _model_cache[key] = model
     return model
@@ -126,26 +121,19 @@ def create_agent[OutputT](
 
     web_search 为支持的端点挂载服务商内置工具，搜索在服务端执行。
     """
-    model = get_model(endpoint)
     search_enabled = web_search and endpoint.supports_web_search
     capabilities: list[AbstractCapability[Any]] = [
         RecordingCapability(endpoint, task=task, web_search=search_enabled)
     ]
     if search_enabled:
         capabilities.append(NativeTool(WebSearchTool()))
-        if (
-            isinstance(model, DeepSeekResponsesModel)
-            and endpoint.name == "deepseek-flash"
-        ):
-            # Flash 在思考模式下才允许联网搜索与群聊的客户端工具共存。
-            settings = {"thinking": "high", **(settings or {})}
     elif web_search:
         logger.warning(
             f"模型 {endpoint.name} 走 {endpoint.resolved_api_type} 协议时"
             "不支持内置联网搜索，已忽略"
         )
     return Agent(
-        model,
+        get_model(endpoint),
         instructions=instructions,
         output_type=output_type,
         model_settings=settings,
@@ -160,10 +148,8 @@ _THINK_BLOCK = re.compile(r"<think>(.*?)</think>", re.DOTALL)
 def thinking_text(part: ThinkingPart) -> str:
     """取出一个思维链片段的文本。
 
-    Responses 协议下 DeepSeek 官方不生成 summary，思维链以 reasoning_text 形式
-    放在 reasoning item 的 content 中，pydantic-ai 会把它归到
-    ``provider_details["raw_content"]`` 而非 ``ThinkingPart.content``
-    （见 pydantic_ai.models.openai 对 ResponseReasoningItem 的映射），故需回退取值。
+    部分 Responses 调用只返回明文 reasoning_text，pydantic-ai 将其存到
+    ``provider_details["raw_content"]``。保留回退以兼容已有调用记录。
     """
     if part.content:
         return part.content

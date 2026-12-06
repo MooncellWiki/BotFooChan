@@ -31,17 +31,6 @@ _DEEPSEEK_FLASH = ("deepseek-flash", "deepseek-v4-flash")
 """
 
 
-def _deepseek_supports_responses(model_name: str) -> bool:
-    """DeepSeek 官方开放了 Responses API 的模型：Flash 系与 ``deepseek-v4-pro``。
-
-    官方文档仍写着只有 ``deepseek-flash`` 支持，但 2026-09-13 实测 v4-pro 调
-    /responses 返回 200，响应里回显的 model 也是它自己，并非被悄悄转给了 Flash。
-    未列入的模型回落到 chat completions。
-    见 https://api-docs.deepseek.com/zh-cn/guides/responses_api
-    """
-    return model_name.startswith((*_DEEPSEEK_FLASH, "deepseek-v4-pro"))
-
-
 def _deepseek_supports_vision(model_name: str) -> bool:
     """DeepSeek 官方接受图片输入的模型：只有原生多模态的 Flash 系，v4-pro 不支持。
 
@@ -56,11 +45,11 @@ class ModelEndpoint(BaseModel):
     name: str
     """模型名称"""
     base_url: str = "https://api.deepseek.com"
-    """OpenAI 兼容 API 地址"""
+    """服务商 API 地址"""
     api_key: str | None = None
     """API Key"""
     api_type: ApiType | None = None
-    """调用协议；缺省时 DeepSeek 官方支持的模型走 Responses，其余走 chat completions"""
+    """调用协议；DeepSeek 官方默认走 Anthropic Messages，其余默认走 Chat Completions"""
     vision: bool | None = None
     """是否接受图片输入；缺省时按 DeepSeek 官方的模型能力推断"""
     proxy: str | None = None
@@ -76,25 +65,15 @@ class ModelEndpoint(BaseModel):
 
     @property
     def resolved_api_type(self) -> ApiType:
-        if self.api_type:
-            return self.api_type
-        if self.is_deepseek_official and _deepseek_supports_responses(self.name):
-            return "responses"
-        return "chat"
+        if self.is_deepseek_official and self.api_type != "chat":
+            # 旧配置中显式选了 Responses 的 DeepSeek 官方模型也切到 Messages。
+            return "anthropic"
+        return self.api_type or "chat"
 
     @property
     def supports_web_search(self) -> bool:
         """是否为这条路由挂载服务商内置的联网搜索工具。"""
-        match self.resolved_api_type:
-            case "anthropic":
-                return True
-            case "responses":
-                return not self.is_deepseek_official or self.name in {
-                    "deepseek-flash",
-                    "deepseek-v4-pro",
-                }
-            case "chat":
-                return False
+        return self.resolved_api_type in ("anthropic", "responses")
 
     @property
     def supports_vision(self) -> bool:
@@ -110,25 +89,22 @@ class ModelEndpoint(BaseModel):
     @property
     def resolved_base_url(self) -> str:
         """按协议解析实际请求地址（DeepSeek 官方的 Anthropic 端点在 /anthropic 下）"""
-        if self.resolved_api_type != "anthropic" or not self.is_deepseek_official:
-            return self.base_url
-        url = httpx.URL(self.base_url)
-        if url.path.rstrip("/").endswith(DEEPSEEK_ANTHROPIC_PATH):
-            return self.base_url
-        return str(url.copy_with(path=url.path.rstrip("/") + DEEPSEEK_ANTHROPIC_PATH))
+        if self.resolved_api_type == "anthropic" and self.is_deepseek_official:
+            return f"https://{DEEPSEEK_OFFICIAL_HOST}{DEEPSEEK_ANTHROPIC_PATH}"
+        return self.base_url
 
 
 class LLMProvider(BaseModel):
-    """一个 OpenAI 兼容服务商（地址 + 鉴权），在服务商注册表中登记"""
+    """一个服务商（地址 + 鉴权），在服务商注册表中登记"""
 
     model_config = ConfigDict(use_attribute_docstrings=True)
 
     base_url: str
-    """OpenAI 兼容 API 地址"""
+    """服务商 API 地址"""
     api_key: str | None = Field(default=None, json_schema_extra={"secret": True})
     """API Key"""
     api_type: ApiType | None = None
-    """调用协议；缺省时 DeepSeek 官方支持的模型走 Responses，其余走 chat completions"""
+    """调用协议；DeepSeek 官方默认走 Anthropic Messages，其余默认走 Chat Completions"""
     vision: bool | None = None
     """该服务商的模型是否接受图片输入；缺省时按 DeepSeek 官方的模型能力推断"""
     proxy: str | None = None

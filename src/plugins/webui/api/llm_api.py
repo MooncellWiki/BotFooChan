@@ -17,7 +17,7 @@ from pydantic_ai.settings import ModelSettings
 from src.plugins.webui.auth import CurrentAdmin
 from src.providers import settings
 from src.providers.llm import ApiType, ModelEndpoint, create_agent, llm_config
-from src.providers.llm.config import LLMModel
+from src.providers.llm.config import DEEPSEEK_OFFICIAL_HOST, LLMModel
 from src.providers.settings.fields import flagged
 
 from .common import actor, aware, conflict, not_found
@@ -276,11 +276,17 @@ async def list_remote_models(name: str) -> RemoteModels:
     probe = ModelEndpoint(
         name="", base_url=provider.base_url, api_type=provider.api_type
     )
-    if probe.resolved_api_type == "anthropic":
+    if probe.resolved_api_type == "anthropic" and not probe.is_deepseek_official:
         url = probe.resolved_base_url.rstrip("/") + "/v1/models"
         headers = {"x-api-key": provider.api_key, "anthropic-version": "2023-06-01"}
     else:
-        url = provider.base_url.rstrip("/") + "/models"
+        # DeepSeek 的模型目录在根 API，无论对话选择哪个协议。
+        root = (
+            f"https://{DEEPSEEK_OFFICIAL_HOST}"
+            if probe.is_deepseek_official
+            else provider.base_url
+        )
+        url = root.rstrip("/") + "/models"
         headers = {"Authorization": f"Bearer {provider.api_key}"}
     try:
         async with httpx.AsyncClient(timeout=20, proxy=provider.proxy) as client:
