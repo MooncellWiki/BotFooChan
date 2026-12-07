@@ -45,7 +45,7 @@ from .config import require_endpoint as require_endpoint
 from .config import resolve_endpoint as resolve_endpoint
 from .records import RecordingCapability
 
-_model_cache: dict[tuple[str | None, ...], Model] = {}
+_model_cache: dict[tuple[str, str, str | None, ApiType, str | None, bool], Model] = {}
 
 
 @on_change("llm")
@@ -55,14 +55,19 @@ def _clear_model_cache(_old: object, _new: object) -> None:
     _model_cache.clear()
 
 
-def get_model(endpoint: ModelEndpoint) -> Model:
+def get_model(endpoint: ModelEndpoint, *, web_search: bool = False) -> Model:
     """按端点构建（并缓存）pydantic-ai Model"""
+    api_type = endpoint.resolved_api_type
+    # Responses 的 Web Search 与 JSON mode 冲突。PromptedOutput 仍会提示模型返回
+    # JSON，并在本地解析校验。单独缓存该 profile，避免影响同一模型未启用搜索的请求。
+    disable_json_mode = web_search and api_type == "responses"
     key = (
         endpoint.name,
         endpoint.base_url,
         endpoint.api_key,
-        endpoint.resolved_api_type,
+        api_type,
         endpoint.proxy,
+        disable_json_mode,
     )
     if cached := _model_cache.get(key):
         return cached
@@ -70,8 +75,6 @@ def get_model(endpoint: ModelEndpoint) -> Model:
     # anthropic SDK 1.x 换成了 httpx2，给它旧版 httpx 的客户端会在构造 provider 时
     # 直接 TypeError；openai 系 provider 两种都认，统一用 httpx2
     http_client = httpx2.AsyncClient(proxy=endpoint.proxy) if endpoint.proxy else None
-    api_type = endpoint.resolved_api_type
-
     model: Model
     if api_type == "anthropic":
         model = AnthropicModel(
@@ -93,6 +96,9 @@ def get_model(endpoint: ModelEndpoint) -> Model:
         model_cls = OpenAIResponsesModel if api_type == "responses" else OpenAIChatModel
         model = model_cls(
             endpoint.name,
+            profile={"supports_json_object_output": False}
+            if disable_json_mode
+            else None,
             provider=OpenAIProvider(
                 base_url=endpoint.base_url,
                 api_key=endpoint.api_key,
@@ -133,7 +139,7 @@ def create_agent[OutputT](
             "不支持内置联网搜索，已忽略"
         )
     return Agent(
-        get_model(endpoint),
+        get_model(endpoint, web_search=search_enabled),
         instructions=instructions,
         output_type=output_type,
         model_settings=settings,
