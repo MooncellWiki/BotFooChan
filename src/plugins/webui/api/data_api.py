@@ -469,9 +469,7 @@ class GroupBindingOut(BaseModel):
 
 
 def _fgo_groups() -> list[int]:
-    if nonebot.get_plugin("fgo_server_status") is None:
-        return []
-    from src.plugins.fgo_server_status.storage import load_recv_groups
+    from src.providers.gamedata.fgo_status import load_recv_groups
 
     return load_recv_groups()
 
@@ -539,7 +537,6 @@ def _fgo_list() -> list[FgoPushGroup]:
 @router.get("/fgo/groups")
 async def list_fgo_groups() -> list[FgoPushGroup]:
     """接收 FGO 维护推送的群"""
-    _require("fgo_server_status", "FGO 服务器状态")
     return _fgo_list()
 
 
@@ -548,8 +545,7 @@ async def add_fgo_group(
     group_id: Annotated[int, Body(embed=True)], admin: CurrentAdmin
 ) -> list[FgoPushGroup]:
     """开启某个群的维护推送"""
-    _require("fgo_server_status", "FGO 服务器状态")
-    from src.plugins.fgo_server_status.storage import load_recv_groups, save_recv_groups
+    from src.providers.gamedata.fgo_status import load_recv_groups, save_recv_groups
 
     groups = load_recv_groups()
     if group_id in groups:
@@ -562,8 +558,7 @@ async def add_fgo_group(
 @router.delete("/fgo/groups/{group_id}")
 async def remove_fgo_group(group_id: int, admin: CurrentAdmin) -> list[FgoPushGroup]:
     """关闭某个群的维护推送"""
-    _require("fgo_server_status", "FGO 服务器状态")
-    from src.plugins.fgo_server_status.storage import load_recv_groups, save_recv_groups
+    from src.providers.gamedata.fgo_status import load_recv_groups, save_recv_groups
 
     groups = load_recv_groups()
     if group_id not in groups:

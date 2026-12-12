@@ -1,11 +1,10 @@
-"""通用对话插件：被 @ 或被回复时，带着群聊上下文与群友档案让模型接话。
+"""统一 SuperAgent 对话与 Wiki 辅助编辑入口。
 
-闲聊回一两句像群友的话；认真提问给完整回答，长回答连同思维链、联网来源排版成
-图片。回复机器人的某条回答就接着那段对话聊，
-提问和被引用消息里的图片都会交给模型看。
-
-原先的 /ds 命令（迁移自 nonebot-plugin-deepseek，原作者 Komorebi，MIT License）
-已并入这里；它的管理功能挪到了 /llm，见 :mod:`.admin`。
+整合了：
+- 群聊对话、群友长期记忆与日常推荐（原 what2eat / nbnhhsh）
+- Mooncell (fgo.wiki) 与 PRTS (prts.wiki) 双层 SuperAgent 协作
+  （后台 Worker 查证/起草 + 管理员审批写入）
+- FGO 服务器状态查询（原 /服务器状态，定时维护推送继续后台运行）与 Torappu 资源站查询
 """
 
 from nonebot import logger, on_message, require
@@ -23,20 +22,23 @@ from .config import Config, current_model
 from .rule import should_reply
 
 __plugin_meta__ = PluginMetadata(
-    name="群聊对话",
-    description="被 @ 或被回复时，结合群聊上下文与群友档案接话，并自动积累记忆",
+    name="群聊对话与 Wiki 助手",
+    description=(
+        "统一自然语言入口：群聊对话、Mooncell/PRTS 异步查证与草稿审批、"
+        "Torappu/FGO 数据查询、缩写查询与记忆管理"
+    ),
     usage=(
-        "@ 我或回复我的消息即可，可以带图；回复我的回答就能接着聊\n"
-        "我记住的内容用「我的记忆」查看；管理指令见 /llm"
+        "@ 我或回复我的消息即可，可以带图；直接用自然语言查 FGO 服务器状态、缩写、"
+        "Torappu，或委派 Mooncell/PRTS 词条查证与起草任务\n"
+        "管理员可直接引用 Diff 审阅图回复「批准」写入 Wiki；"
+        "管理指令见 /llm、/wiki、/维护推送"
     ),
     type="application",
     config=Config,
     supported_adapters=inherit_supported_adapters("nonebot_plugin_alconna"),
 )
 
-# 聊天记录由 src.providers.chat_history 统一记录，这里只管接话。
-# 排在最末兜底：别的插件跑过（不管阻不阻断，见 rule.py）就不接话。
-# 触发条件不用 to_me()，见 rule.py：那个太宽，两个机器人能靠它自己聊起来
+# 排在最末兜底：显式斜杠命令、zssm、bili_parser、dicer 等插件跑过就不重复接话
 chat = on_message(rule=should_reply, priority=99, block=True)
 
 

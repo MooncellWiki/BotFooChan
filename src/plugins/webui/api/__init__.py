@@ -13,6 +13,7 @@ from . import (
     ops_api,
     overview,
     settings_api,
+    wiki_api,
 )
 
 PROTECTED_ROUTERS = (
@@ -23,6 +24,7 @@ PROTECTED_ROUTERS = (
     invocations_api.router,
     ops_api.router,
     data_api.router,
+    wiki_api.router,
 )
 """要登录才能用的接口"""
 

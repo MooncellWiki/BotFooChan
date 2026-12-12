@@ -25,6 +25,7 @@ const entityItems = [
   { label: '全部对象', value: ALL },
   { label: '插件配置', value: 'settings:' },
   { label: '管理员', value: 'admin' },
+  { label: 'Wiki 协作', value: 'wiki' },
   { label: '定时任务', value: 'scheduler' },
   { label: 'Torappu', value: 'torappu' },
   { label: '订阅推送', value: 'bison' },

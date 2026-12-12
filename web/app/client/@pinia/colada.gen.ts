@@ -4,8 +4,8 @@ import { type _JSONValue, defineQueryOptions, type UseMutationOptions } from '@p
 
 import { serializeQueryKeyValue } from '../client';
 import { client } from '../client.gen';
-import { addAdmin, addBisonSubscription, addFgoGroup, controlJob, deleteBinding, deleteBisonCookie, deleteBisonSubscription, deleteGithubSubscription, deleteMemory, deleteModel, deleteProvider, getBison, getGithub, getInvocation, getInvocationFilters, getInvocationStats, getLlm, getLogs, getMe, getMemoryDetail, getOverview, getSettings, getSettingsHistory, listAdmins, listAudit, listBindings, listFgoGroups, listInvocations, listJobs, listMemories, listPlugins, listPrompts, listRemoteModels, listRoutes, listSettings, listTorappuVersions, logout, type Options, putMemory, putModel, putPrompt, putProvider, putRoute, putSettings, relaunchTorappu, removeAdmin, removeFgoGroup, testModel, unauthGithubUser, unbindGithubGroup, updateBisonSubscription } from '../sdk.gen';
-import type { AddAdminData, AddAdminError, AddAdminResponse, AddBisonSubscriptionData, AddBisonSubscriptionError, AddBisonSubscriptionResponse, AddFgoGroupData, AddFgoGroupError, AddFgoGroupResponse, ControlJobData, ControlJobError, ControlJobResponse, DeleteBindingData, DeleteBindingError, DeleteBindingResponse, DeleteBisonCookieData, DeleteBisonCookieError, DeleteBisonCookieResponse, DeleteBisonSubscriptionData, DeleteBisonSubscriptionError, DeleteBisonSubscriptionResponse, DeleteGithubSubscriptionData, DeleteGithubSubscriptionError, DeleteGithubSubscriptionResponse, DeleteMemoryData, DeleteMemoryError, DeleteMemoryResponse, DeleteModelData, DeleteModelError, DeleteModelResponse, DeleteProviderData, DeleteProviderError, DeleteProviderResponse, GetBisonData, GetBisonResponse, GetGithubData, GetGithubResponse, GetInvocationData, GetInvocationError, GetInvocationFiltersData, GetInvocationFiltersResponse, GetInvocationResponse, GetInvocationStatsData, GetInvocationStatsError, GetInvocationStatsResponse, GetLlmData, GetLlmResponse, GetLogsData, GetLogsError, GetLogsResponse, GetMeData, GetMemoryDetailData, GetMemoryDetailError, GetMemoryDetailResponse, GetMeResponse, GetOverviewData, GetOverviewResponse, GetSettingsData, GetSettingsError, GetSettingsHistoryData, GetSettingsHistoryError, GetSettingsHistoryResponse, GetSettingsResponse, ListAdminsData, ListAdminsResponse, ListAuditData, ListAuditError, ListAuditResponse, ListBindingsData, ListBindingsResponse, ListFgoGroupsData, ListFgoGroupsResponse, ListInvocationsData, ListInvocationsError, ListInvocationsResponse, ListJobsData, ListJobsResponse, ListMemoriesData, ListMemoriesError, ListMemoriesResponse, ListPluginsData, ListPluginsResponse, ListPromptsData, ListPromptsResponse, ListRemoteModelsData, ListRemoteModelsError, ListRemoteModelsResponse, ListRoutesData, ListRoutesResponse, ListSettingsData, ListSettingsResponse, ListTorappuVersionsData, ListTorappuVersionsError, ListTorappuVersionsResponse, LogoutData, LogoutResponse, PutMemoryData, PutMemoryError, PutMemoryResponse, PutModelData, PutModelError, PutModelResponse, PutPromptData, PutPromptError, PutPromptResponse, PutProviderData, PutProviderError, PutProviderResponse, PutRouteData, PutRouteError, PutRouteResponse, PutSettingsData, PutSettingsError, PutSettingsResponse, RelaunchTorappuData, RelaunchTorappuError, RelaunchTorappuResponse, RemoveAdminData, RemoveAdminError, RemoveAdminResponse, RemoveFgoGroupData, RemoveFgoGroupError, RemoveFgoGroupResponse, TestModelData, TestModelError, TestModelResponse, UnauthGithubUserData, UnauthGithubUserError, UnauthGithubUserResponse, UnbindGithubGroupData, UnbindGithubGroupError, UnbindGithubGroupResponse, UpdateBisonSubscriptionData, UpdateBisonSubscriptionError, UpdateBisonSubscriptionResponse } from '../types.gen';
+import { addAdmin, addBisonSubscription, addFgoGroup, cancelWikiTicket, commitWikiDraft, controlJob, deleteBinding, deleteBisonCookie, deleteBisonSubscription, deleteGithubSubscription, deleteMemory, deleteModel, deleteProvider, deleteWikiApprover, deleteWikiWorkspace, getBison, getGithub, getInvocation, getInvocationFilters, getInvocationStats, getLlm, getLogs, getMe, getMemoryDetail, getOverview, getSettings, getSettingsHistory, getWikiTicket, listAdmins, listAudit, listBindings, listFgoGroups, listInvocations, listJobs, listMemories, listPlugins, listPrompts, listRemoteModels, listRoutes, listSettings, listTorappuVersions, listWikiApprovers, listWikiRules, listWikiTickets, listWikiWorkspaces, logout, type Options, putMemory, putModel, putPrompt, putProvider, putRoute, putSettings, putWikiWorkspace, rejectWikiTicket, relaunchTorappu, removeAdmin, removeFgoGroup, retryWikiTicket, saveWikiRule, setWikiRuleStatus, tellWikiTicket, testModel, unauthGithubUser, unbindGithubGroup, updateBisonSubscription, upsertWikiApprover } from '../sdk.gen';
+import type { AddAdminData, AddAdminError, AddAdminResponse, AddBisonSubscriptionData, AddBisonSubscriptionError, AddBisonSubscriptionResponse, AddFgoGroupData, AddFgoGroupError, AddFgoGroupResponse, CancelWikiTicketData, CancelWikiTicketError, CancelWikiTicketResponse, CommitWikiDraftData, CommitWikiDraftError, CommitWikiDraftResponse, ControlJobData, ControlJobError, ControlJobResponse, DeleteBindingData, DeleteBindingError, DeleteBindingResponse, DeleteBisonCookieData, DeleteBisonCookieError, DeleteBisonCookieResponse, DeleteBisonSubscriptionData, DeleteBisonSubscriptionError, DeleteBisonSubscriptionResponse, DeleteGithubSubscriptionData, DeleteGithubSubscriptionError, DeleteGithubSubscriptionResponse, DeleteMemoryData, DeleteMemoryError, DeleteMemoryResponse, DeleteModelData, DeleteModelError, DeleteModelResponse, DeleteProviderData, DeleteProviderError, DeleteProviderResponse, DeleteWikiApproverData, DeleteWikiApproverError, DeleteWikiApproverResponse, DeleteWikiWorkspaceData, DeleteWikiWorkspaceError, DeleteWikiWorkspaceResponse, GetBisonData, GetBisonResponse, GetGithubData, GetGithubResponse, GetInvocationData, GetInvocationError, GetInvocationFiltersData, GetInvocationFiltersResponse, GetInvocationResponse, GetInvocationStatsData, GetInvocationStatsError, GetInvocationStatsResponse, GetLlmData, GetLlmResponse, GetLogsData, GetLogsError, GetLogsResponse, GetMeData, GetMemoryDetailData, GetMemoryDetailError, GetMemoryDetailResponse, GetMeResponse, GetOverviewData, GetOverviewResponse, GetSettingsData, GetSettingsError, GetSettingsHistoryData, GetSettingsHistoryError, GetSettingsHistoryResponse, GetSettingsResponse, GetWikiTicketData, GetWikiTicketError, GetWikiTicketResponse, ListAdminsData, ListAdminsResponse, ListAuditData, ListAuditError, ListAuditResponse, ListBindingsData, ListBindingsResponse, ListFgoGroupsData, ListFgoGroupsResponse, ListInvocationsData, ListInvocationsError, ListInvocationsResponse, ListJobsData, ListJobsResponse, ListMemoriesData, ListMemoriesError, ListMemoriesResponse, ListPluginsData, ListPluginsResponse, ListPromptsData, ListPromptsResponse, ListRemoteModelsData, ListRemoteModelsError, ListRemoteModelsResponse, ListRoutesData, ListRoutesResponse, ListSettingsData, ListSettingsResponse, ListTorappuVersionsData, ListTorappuVersionsError, ListTorappuVersionsResponse, ListWikiApproversData, ListWikiApproversError, ListWikiApproversResponse, ListWikiRulesData, ListWikiRulesError, ListWikiRulesResponse, ListWikiTicketsData, ListWikiTicketsError, ListWikiTicketsResponse, ListWikiWorkspacesData, ListWikiWorkspacesResponse, LogoutData, LogoutResponse, PutMemoryData, PutMemoryError, PutMemoryResponse, PutModelData, PutModelError, PutModelResponse, PutPromptData, PutPromptError, PutPromptResponse, PutProviderData, PutProviderError, PutProviderResponse, PutRouteData, PutRouteError, PutRouteResponse, PutSettingsData, PutSettingsError, PutSettingsResponse, PutWikiWorkspaceData, PutWikiWorkspaceError, PutWikiWorkspaceResponse, RejectWikiTicketData, RejectWikiTicketError, RejectWikiTicketResponse, RelaunchTorappuData, RelaunchTorappuError, RelaunchTorappuResponse, RemoveAdminData, RemoveAdminError, RemoveAdminResponse, RemoveFgoGroupData, RemoveFgoGroupError, RemoveFgoGroupResponse, RetryWikiTicketData, RetryWikiTicketError, RetryWikiTicketResponse, SaveWikiRuleData, SaveWikiRuleError, SaveWikiRuleResponse, SetWikiRuleStatusData, SetWikiRuleStatusError, SetWikiRuleStatusResponse, TellWikiTicketData, TellWikiTicketError, TellWikiTicketResponse, TestModelData, TestModelError, TestModelResponse, UnauthGithubUserData, UnauthGithubUserError, UnauthGithubUserResponse, UnbindGithubGroupData, UnbindGithubGroupError, UnbindGithubGroupResponse, UpdateBisonSubscriptionData, UpdateBisonSubscriptionError, UpdateBisonSubscriptionResponse, UpsertWikiApproverData, UpsertWikiApproverError, UpsertWikiApproverResponse } from '../types.gen';
 
 /**
  * Logout
@@ -595,7 +595,7 @@ export const listTorappuVersionsQuery = defineQueryOptions<Options<ListTorappuVe
 /**
  * Relaunch Torappu
  *
- * 发起 torappu 重跑（等同 /重跑）
+ * 发起 torappu 重跑
  */
 export const relaunchTorappuMutation = (options?: Partial<Options<RelaunchTorappuData>>): UseMutationOptions<RelaunchTorappuResponse, Options<RelaunchTorappuData>, RelaunchTorappuError> => ({
     mutation: async (vars) => {
@@ -908,6 +908,277 @@ export const getMemoryDetailQuery = defineQueryOptions<Options<GetMemoryDetailDa
 export const putMemoryMutation = (options?: Partial<Options<PutMemoryData>>): UseMutationOptions<PutMemoryResponse, Options<PutMemoryData>, PutMemoryError> => ({
     mutation: async (vars) => {
         const { data } = await putMemory({
+            ...options,
+            ...vars,
+            throwOnError: true
+        });
+        return data;
+    }
+});
+
+export const listWikiTicketsQueryKey = (options?: Options<ListWikiTicketsData>) => createQueryKey('listWikiTickets', options);
+
+/**
+ * List Wiki Tickets
+ *
+ * Wiki 后台工单列表、并发池状态与站点凭据概览
+ */
+export const listWikiTicketsQuery = defineQueryOptions<Options<ListWikiTicketsData>, ListWikiTicketsResponse, ListWikiTicketsError>((options?: Options<ListWikiTicketsData>) => ({
+    key: listWikiTicketsQueryKey(options),
+    query: async (context) => {
+        const { data } = await listWikiTickets({
+            ...options,
+            ...context,
+            throwOnError: true
+        });
+        return data;
+    }
+}));
+
+export const getWikiTicketQueryKey = (options: Options<GetWikiTicketData>) => createQueryKey('getWikiTicket', options);
+
+/**
+ * Get Wiki Ticket
+ *
+ * 单张工单的完整详情、报告历史、Worker 工具轨迹与草稿 Diff
+ */
+export const getWikiTicketQuery = defineQueryOptions<Options<GetWikiTicketData>, GetWikiTicketResponse, GetWikiTicketError>((options: Options<GetWikiTicketData>) => ({
+    key: getWikiTicketQueryKey(options),
+    query: async (context) => {
+        const { data } = await getWikiTicket({
+            ...options,
+            ...context,
+            throwOnError: true
+        });
+        return data;
+    }
+}));
+
+/**
+ * Tell Wiki Ticket
+ *
+ * 向运行中的 Worker 补充指令，或带修改意见冷续原工单
+ */
+export const tellWikiTicketMutation = (options?: Partial<Options<TellWikiTicketData>>): UseMutationOptions<TellWikiTicketResponse, Options<TellWikiTicketData>, TellWikiTicketError> => ({
+    mutation: async (vars) => {
+        const { data } = await tellWikiTicket({
+            ...options,
+            ...vars,
+            throwOnError: true
+        });
+        return data;
+    }
+});
+
+/**
+ * Retry Wiki Ticket
+ *
+ * 使用人工保留槽接续一张工单
+ */
+export const retryWikiTicketMutation = (options?: Partial<Options<RetryWikiTicketData>>): UseMutationOptions<RetryWikiTicketResponse, Options<RetryWikiTicketData>, RetryWikiTicketError> => ({
+    mutation: async (vars) => {
+        const { data } = await retryWikiTicket({
+            ...options,
+            ...vars,
+            throwOnError: true
+        });
+        return data;
+    }
+});
+
+/**
+ * Cancel Wiki Ticket
+ *
+ * 取消工单（保留上下文，可随时接续）
+ */
+export const cancelWikiTicketMutation = (options?: Partial<Options<CancelWikiTicketData>>): UseMutationOptions<CancelWikiTicketResponse, Options<CancelWikiTicketData>, CancelWikiTicketError> => ({
+    mutation: async (vars) => {
+        const { data } = await cancelWikiTicket({
+            ...options,
+            ...vars,
+            throwOnError: true
+        });
+        return data;
+    }
+});
+
+/**
+ * Reject Wiki Ticket
+ *
+ * 驳回工单下的全部待审草稿并关闭工单
+ */
+export const rejectWikiTicketMutation = (options?: Partial<Options<RejectWikiTicketData>>): UseMutationOptions<RejectWikiTicketResponse, Options<RejectWikiTicketData>, RejectWikiTicketError> => ({
+    mutation: async (vars) => {
+        const { data } = await rejectWikiTicket({
+            ...options,
+            ...vars,
+            throwOnError: true
+        });
+        return data;
+    }
+});
+
+/**
+ * Commit Wiki Draft
+ *
+ * WebUI 管理员直接批准（可带微调正文）并确定性写入 MediaWiki
+ */
+export const commitWikiDraftMutation = (options?: Partial<Options<CommitWikiDraftData>>): UseMutationOptions<CommitWikiDraftResponse, Options<CommitWikiDraftData>, CommitWikiDraftError> => ({
+    mutation: async (vars) => {
+        const { data } = await commitWikiDraft({
+            ...options,
+            ...vars,
+            throwOnError: true
+        });
+        return data;
+    }
+});
+
+export const listWikiWorkspacesQueryKey = (options?: Options<ListWikiWorkspacesData>) => createQueryKey('listWikiWorkspaces', options);
+
+/**
+ * List Wiki Workspaces
+ *
+ * 已登记的群/会话 Wiki 工作区配置
+ */
+export const listWikiWorkspacesQuery = defineQueryOptions<Options<ListWikiWorkspacesData>, ListWikiWorkspacesResponse, Error>((options?: Options<ListWikiWorkspacesData>) => ({
+    key: listWikiWorkspacesQueryKey(options),
+    query: async (context) => {
+        const { data } = await listWikiWorkspaces({
+            ...options,
+            ...context,
+            throwOnError: true
+        });
+        return data;
+    }
+}));
+
+/**
+ * Delete Wiki Workspace
+ *
+ * 删除群工作区配置
+ */
+export const deleteWikiWorkspaceMutation = (options?: Partial<Options<DeleteWikiWorkspaceData>>): UseMutationOptions<DeleteWikiWorkspaceResponse, Options<DeleteWikiWorkspaceData>, DeleteWikiWorkspaceError> => ({
+    mutation: async (vars) => {
+        const { data } = await deleteWikiWorkspace({
+            ...options,
+            ...vars,
+            throwOnError: true
+        });
+        return data;
+    }
+});
+
+/**
+ * Put Wiki Workspace
+ *
+ * 新增或更新群 Wiki 工作区配置
+ */
+export const putWikiWorkspaceMutation = (options?: Partial<Options<PutWikiWorkspaceData>>): UseMutationOptions<PutWikiWorkspaceResponse, Options<PutWikiWorkspaceData>, PutWikiWorkspaceError> => ({
+    mutation: async (vars) => {
+        const { data } = await putWikiWorkspace({
+            ...options,
+            ...vars,
+            throwOnError: true
+        });
+        return data;
+    }
+});
+
+export const listWikiApproversQueryKey = (options?: Options<ListWikiApproversData>) => createQueryKey('listWikiApprovers', options);
+
+/**
+ * List Wiki Approvers
+ *
+ * 群内 Wiki 写入审批人名单（含待确认申请）
+ */
+export const listWikiApproversQuery = defineQueryOptions<Options<ListWikiApproversData>, ListWikiApproversResponse, ListWikiApproversError>((options?: Options<ListWikiApproversData>) => ({
+    key: listWikiApproversQueryKey(options),
+    query: async (context) => {
+        const { data } = await listWikiApprovers({
+            ...options,
+            ...context,
+            throwOnError: true
+        });
+        return data;
+    }
+}));
+
+/**
+ * Upsert Wiki Approver
+ *
+ * 添加、更新或激活一名 Wiki 写入审批人
+ */
+export const upsertWikiApproverMutation = (options?: Partial<Options<UpsertWikiApproverData>>): UseMutationOptions<UpsertWikiApproverResponse, Options<UpsertWikiApproverData>, UpsertWikiApproverError> => ({
+    mutation: async (vars) => {
+        const { data } = await upsertWikiApprover({
+            ...options,
+            ...vars,
+            throwOnError: true
+        });
+        return data;
+    }
+});
+
+/**
+ * Delete Wiki Approver
+ *
+ * 撤销审批人权限
+ */
+export const deleteWikiApproverMutation = (options?: Partial<Options<DeleteWikiApproverData>>): UseMutationOptions<DeleteWikiApproverResponse, Options<DeleteWikiApproverData>, DeleteWikiApproverError> => ({
+    mutation: async (vars) => {
+        const { data } = await deleteWikiApprover({
+            ...options,
+            ...vars,
+            throwOnError: true
+        });
+        return data;
+    }
+});
+
+export const listWikiRulesQueryKey = (options?: Options<ListWikiRulesData>) => createQueryKey('listWikiRules', options);
+
+/**
+ * List Wiki Rules
+ *
+ * 列出分站点 Wiki 编辑规范（含待审核候选与已激活正式规则）
+ */
+export const listWikiRulesQuery = defineQueryOptions<Options<ListWikiRulesData>, ListWikiRulesResponse, ListWikiRulesError>((options?: Options<ListWikiRulesData>) => ({
+    key: listWikiRulesQueryKey(options),
+    query: async (context) => {
+        const { data } = await listWikiRules({
+            ...options,
+            ...context,
+            throwOnError: true
+        });
+        return data;
+    }
+}));
+
+/**
+ * Save Wiki Rule
+ *
+ * 新建或更新一条 Wiki 编辑规范
+ */
+export const saveWikiRuleMutation = (options?: Partial<Options<SaveWikiRuleData>>): UseMutationOptions<SaveWikiRuleResponse, Options<SaveWikiRuleData>, SaveWikiRuleError> => ({
+    mutation: async (vars) => {
+        const { data } = await saveWikiRule({
+            ...options,
+            ...vars,
+            throwOnError: true
+        });
+        return data;
+    }
+});
+
+/**
+ * Set Wiki Rule Status
+ *
+ * 激活待审候选规则或作废旧规则
+ */
+export const setWikiRuleStatusMutation = (options?: Partial<Options<SetWikiRuleStatusData>>): UseMutationOptions<SetWikiRuleStatusResponse, Options<SetWikiRuleStatusData>, SetWikiRuleStatusError> => ({
+    mutation: async (vars) => {
+        const { data } = await setWikiRuleStatus({
             ...options,
             ...vars,
             throwOnError: true

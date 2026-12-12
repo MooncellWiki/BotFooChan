@@ -291,6 +291,39 @@ export type BotInfo = {
 };
 
 /**
+ * CommitDraftIn
+ */
+export type CommitDraftIn = {
+    /**
+     * Override Text
+     */
+    override_text?: string | null;
+    /**
+     * Override Summary
+     */
+    override_summary?: string | null;
+};
+
+/**
+ * CommitDraftOut
+ */
+export type CommitDraftOut = {
+    draft: TicketDraftDetail;
+    /**
+     * New Rev Id
+     */
+    new_rev_id: number | null;
+    /**
+     * Url
+     */
+    url: string;
+    /**
+     * Nochange
+     */
+    nochange: boolean;
+};
+
+/**
  * Component
  */
 export type Component = {
@@ -1258,6 +1291,16 @@ export type ProviderOut = {
 };
 
 /**
+ * ReasonIn
+ */
+export type ReasonIn = {
+    /**
+     * Reason
+     */
+    reason?: string;
+};
+
+/**
  * RelaunchIn
  */
 export type RelaunchIn = {
@@ -1311,6 +1354,16 @@ export type RemoteModels = {
      * Error
      */
     error?: string;
+};
+
+/**
+ * RetryTicketIn
+ */
+export type RetryTicketIn = {
+    /**
+     * Instruction
+     */
+    instruction?: string | null;
 };
 
 /**
@@ -1462,6 +1515,206 @@ export type SectionSummary = {
 };
 
 /**
+ * TellTicketIn
+ */
+export type TellTicketIn = {
+    /**
+     * Message
+     */
+    message: string;
+};
+
+/**
+ * TicketDraftDetail
+ */
+export type TicketDraftDetail = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Site
+     */
+    site: string;
+    /**
+     * Page Title
+     */
+    page_title: string;
+    /**
+     * Namespace
+     */
+    namespace: number;
+    /**
+     * Base Rev Id
+     */
+    base_rev_id: number | null;
+    /**
+     * Added Lines
+     */
+    added_lines: number;
+    /**
+     * Removed Lines
+     */
+    removed_lines: number;
+    /**
+     * Edit Summary
+     */
+    edit_summary: string;
+    /**
+     * Parse Ok
+     */
+    parse_ok: boolean;
+    /**
+     * Status
+     */
+    status: string;
+    /**
+     * Sandbox Url
+     */
+    sandbox_url: string | null;
+    /**
+     * Committed Rev Id
+     */
+    committed_rev_id: number | null;
+    /**
+     * Committed Url
+     */
+    committed_url: string | null;
+    /**
+     * Original Text
+     */
+    original_text: string;
+    /**
+     * Proposed Text
+     */
+    proposed_text: string;
+    /**
+     * Unified Diff
+     */
+    unified_diff: string;
+    /**
+     * Parse Warnings
+     */
+    parse_warnings: Array<string>;
+    /**
+     * Lua Errors
+     */
+    lua_errors: Array<string>;
+    /**
+     * Sandbox Title
+     */
+    sandbox_title: string | null;
+    /**
+     * Approved By
+     */
+    approved_by: string | null;
+    /**
+     * Approved At
+     */
+    approved_at: string | null;
+    /**
+     * Commit Error
+     */
+    commit_error: string | null;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Updated At
+     */
+    updated_at: string;
+};
+
+/**
+ * TicketDraftSummary
+ */
+export type TicketDraftSummary = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Site
+     */
+    site: string;
+    /**
+     * Page Title
+     */
+    page_title: string;
+    /**
+     * Namespace
+     */
+    namespace: number;
+    /**
+     * Base Rev Id
+     */
+    base_rev_id: number | null;
+    /**
+     * Added Lines
+     */
+    added_lines: number;
+    /**
+     * Removed Lines
+     */
+    removed_lines: number;
+    /**
+     * Edit Summary
+     */
+    edit_summary: string;
+    /**
+     * Parse Ok
+     */
+    parse_ok: boolean;
+    /**
+     * Status
+     */
+    status: string;
+    /**
+     * Sandbox Url
+     */
+    sandbox_url: string | null;
+    /**
+     * Committed Rev Id
+     */
+    committed_rev_id: number | null;
+    /**
+     * Committed Url
+     */
+    committed_url: string | null;
+};
+
+/**
+ * TicketReportOut
+ */
+export type TicketReportOut = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Kind
+     */
+    kind: string;
+    /**
+     * Actor
+     */
+    actor: string;
+    /**
+     * Summary
+     */
+    summary: string;
+    /**
+     * Question
+     */
+    question: string | null;
+    /**
+     * Created At
+     */
+    created_at: string;
+};
+
+/**
  * TorappuVersion
  */
 export type TorappuVersion = {
@@ -1511,6 +1764,525 @@ export type ValidationError = {
     ctx?: {
         [key: string]: unknown;
     };
+};
+
+/**
+ * WikiApproverIn
+ */
+export type WikiApproverIn = {
+    /**
+     * Scope Id
+     */
+    scope_id: string;
+    /**
+     * User Id
+     */
+    user_id: string;
+    /**
+     * Display Name
+     */
+    display_name?: string;
+    /**
+     * Wiki Username
+     */
+    wiki_username?: string;
+    /**
+     * Sites
+     */
+    sites?: Array<string>;
+    /**
+     * Status
+     */
+    status?: 'active' | 'pending';
+};
+
+/**
+ * WikiApproverOut
+ */
+export type WikiApproverOut = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Scope Id
+     */
+    scope_id: string;
+    /**
+     * User Id
+     */
+    user_id: string;
+    /**
+     * Display Name
+     */
+    display_name: string;
+    /**
+     * Wiki Username
+     */
+    wiki_username: string;
+    /**
+     * Sites
+     */
+    sites: Array<string>;
+    /**
+     * Status
+     */
+    status: string;
+    /**
+     * Added By
+     */
+    added_by: string;
+    /**
+     * Created At
+     */
+    created_at: string;
+};
+
+/**
+ * WikiRuleIn
+ */
+export type WikiRuleIn = {
+    /**
+     * Site
+     */
+    site: string;
+    /**
+     * Slug
+     */
+    slug: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Content
+     */
+    content: string;
+    /**
+     * Status
+     */
+    status?: 'candidate' | 'active' | 'superseded';
+};
+
+/**
+ * WikiRuleOut
+ */
+export type WikiRuleOut = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Site
+     */
+    site: string;
+    /**
+     * Slug
+     */
+    slug: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Content
+     */
+    content: string;
+    /**
+     * Status
+     */
+    status: string;
+    /**
+     * Source
+     */
+    source: string;
+    /**
+     * Created By
+     */
+    created_by: string;
+    /**
+     * Updated At
+     */
+    updated_at: string;
+};
+
+/**
+ * WikiRuleStatusIn
+ */
+export type WikiRuleStatusIn = {
+    /**
+     * Status
+     */
+    status: 'candidate' | 'active' | 'superseded';
+};
+
+/**
+ * WikiSiteStatus
+ */
+export type WikiSiteStatus = {
+    /**
+     * Key
+     */
+    key: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Api Url
+     */
+    api_url: string;
+    /**
+     * Has Credentials
+     */
+    has_credentials: boolean;
+    /**
+     * Sandbox Prefix
+     */
+    sandbox_prefix: string;
+};
+
+/**
+ * WikiTicketDetail
+ */
+export type WikiTicketDetail = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Revision
+     */
+    revision: number;
+    /**
+     * Scope Id
+     */
+    scope_id: string;
+    /**
+     * Adapter
+     */
+    adapter: string;
+    /**
+     * Requester Id
+     */
+    requester_id: string;
+    /**
+     * Requester Name
+     */
+    requester_name: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Site
+     */
+    site: string | null;
+    /**
+     * Priority
+     */
+    priority: string;
+    /**
+     * Status
+     */
+    status: string;
+    /**
+     * Assignment
+     */
+    assignment: string;
+    /**
+     * Outcome
+     */
+    outcome: string | null;
+    /**
+     * Stage
+     */
+    stage: string;
+    /**
+     * Stage Label
+     */
+    stage_label: string;
+    /**
+     * Delivered
+     */
+    delivered: boolean;
+    /**
+     * Stalled
+     */
+    stalled: boolean;
+    /**
+     * Worker Step Cursor
+     */
+    worker_step_cursor: number;
+    /**
+     * Latest Report
+     */
+    latest_report: string;
+    /**
+     * Pending Draft Count
+     */
+    pending_draft_count: number;
+    /**
+     * Drafts
+     */
+    drafts: Array<TicketDraftSummary>;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Updated At
+     */
+    updated_at: string;
+    /**
+     * Goal
+     */
+    goal: string;
+    /**
+     * Context Text
+     */
+    context_text: string;
+    /**
+     * Ended Reason
+     */
+    ended_reason: string | null;
+    /**
+     * Ended At
+     */
+    ended_at: string | null;
+    /**
+     * Last Step At
+     */
+    last_step_at: string | null;
+    /**
+     * Worker Trace
+     */
+    worker_trace: Array<{
+        [key: string]: unknown;
+    }>;
+    /**
+     * Reports
+     */
+    reports: Array<TicketReportOut>;
+    /**
+     * Draft Details
+     */
+    draft_details: Array<TicketDraftDetail>;
+};
+
+/**
+ * WikiTicketList
+ */
+export type WikiTicketList = {
+    /**
+     * Items
+     */
+    items: Array<WikiTicketSummary>;
+    /**
+     * Total
+     */
+    total: number;
+    pool: WorkerPoolStatus;
+    /**
+     * Sites
+     */
+    sites: Array<WikiSiteStatus>;
+};
+
+/**
+ * WikiTicketSummary
+ */
+export type WikiTicketSummary = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Revision
+     */
+    revision: number;
+    /**
+     * Scope Id
+     */
+    scope_id: string;
+    /**
+     * Adapter
+     */
+    adapter: string;
+    /**
+     * Requester Id
+     */
+    requester_id: string;
+    /**
+     * Requester Name
+     */
+    requester_name: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Site
+     */
+    site: string | null;
+    /**
+     * Priority
+     */
+    priority: string;
+    /**
+     * Status
+     */
+    status: string;
+    /**
+     * Assignment
+     */
+    assignment: string;
+    /**
+     * Outcome
+     */
+    outcome: string | null;
+    /**
+     * Stage
+     */
+    stage: string;
+    /**
+     * Stage Label
+     */
+    stage_label: string;
+    /**
+     * Delivered
+     */
+    delivered: boolean;
+    /**
+     * Stalled
+     */
+    stalled: boolean;
+    /**
+     * Worker Step Cursor
+     */
+    worker_step_cursor: number;
+    /**
+     * Latest Report
+     */
+    latest_report: string;
+    /**
+     * Pending Draft Count
+     */
+    pending_draft_count: number;
+    /**
+     * Drafts
+     */
+    drafts: Array<TicketDraftSummary>;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Updated At
+     */
+    updated_at: string;
+};
+
+/**
+ * WikiWorkspaceIn
+ */
+export type WikiWorkspaceIn = {
+    /**
+     * Label
+     */
+    label?: string;
+    /**
+     * Platform
+     */
+    platform?: string;
+    /**
+     * Default Site
+     */
+    default_site?: string | null;
+    /**
+     * Wiki Enabled
+     */
+    wiki_enabled?: boolean;
+    /**
+     * Allow Sandbox
+     */
+    allow_sandbox?: boolean;
+    /**
+     * Allow Direct Write
+     */
+    allow_direct_write?: boolean;
+    /**
+     * Allow Proactive Notify
+     */
+    allow_proactive_notify?: boolean;
+    /**
+     * Extra Instructions
+     */
+    extra_instructions?: string;
+};
+
+/**
+ * WikiWorkspaceOut
+ */
+export type WikiWorkspaceOut = {
+    /**
+     * Scope Id
+     */
+    scope_id: string;
+    /**
+     * Label
+     */
+    label: string;
+    /**
+     * Platform
+     */
+    platform: string;
+    /**
+     * Default Site
+     */
+    default_site: string | null;
+    /**
+     * Wiki Enabled
+     */
+    wiki_enabled: boolean;
+    /**
+     * Allow Sandbox
+     */
+    allow_sandbox: boolean;
+    /**
+     * Allow Direct Write
+     */
+    allow_direct_write: boolean;
+    /**
+     * Allow Proactive Notify
+     */
+    allow_proactive_notify: boolean;
+    /**
+     * Extra Instructions
+     */
+    extra_instructions: string;
+    /**
+     * Updated At
+     */
+    updated_at: string;
+};
+
+/**
+ * WorkerPoolStatus
+ */
+export type WorkerPoolStatus = {
+    /**
+     * Max Workers
+     */
+    max_workers: number;
+    /**
+     * Active
+     */
+    active: number;
+    /**
+     * Queued
+     */
+    queued: number;
 };
 
 export type LogoutData = {
@@ -2908,3 +3680,485 @@ export type PutMemoryResponses = {
 };
 
 export type PutMemoryResponse = PutMemoryResponses[keyof PutMemoryResponses];
+
+export type ListWikiTicketsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Status
+         */
+        status?: 'open' | 'ended' | null;
+        /**
+         * Site
+         */
+        site?: string | null;
+        /**
+         * Scope Id
+         */
+        scope_id?: string | null;
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Offset
+         */
+        offset?: number;
+    };
+    url: '/wiki/tickets';
+};
+
+export type ListWikiTicketsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListWikiTicketsError = ListWikiTicketsErrors[keyof ListWikiTicketsErrors];
+
+export type ListWikiTicketsResponses = {
+    /**
+     * Successful Response
+     */
+    200: WikiTicketList;
+};
+
+export type ListWikiTicketsResponse = ListWikiTicketsResponses[keyof ListWikiTicketsResponses];
+
+export type GetWikiTicketData = {
+    body?: never;
+    path: {
+        /**
+         * Ticket Id
+         */
+        ticket_id: number;
+    };
+    query?: never;
+    url: '/wiki/tickets/{ticket_id}';
+};
+
+export type GetWikiTicketErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetWikiTicketError = GetWikiTicketErrors[keyof GetWikiTicketErrors];
+
+export type GetWikiTicketResponses = {
+    /**
+     * Successful Response
+     */
+    200: WikiTicketDetail;
+};
+
+export type GetWikiTicketResponse = GetWikiTicketResponses[keyof GetWikiTicketResponses];
+
+export type TellWikiTicketData = {
+    body: TellTicketIn;
+    path: {
+        /**
+         * Ticket Id
+         */
+        ticket_id: number;
+    };
+    query?: never;
+    url: '/wiki/tickets/{ticket_id}/tell';
+};
+
+export type TellWikiTicketErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type TellWikiTicketError = TellWikiTicketErrors[keyof TellWikiTicketErrors];
+
+export type TellWikiTicketResponses = {
+    /**
+     * Successful Response
+     */
+    200: WikiTicketDetail;
+};
+
+export type TellWikiTicketResponse = TellWikiTicketResponses[keyof TellWikiTicketResponses];
+
+export type RetryWikiTicketData = {
+    body: RetryTicketIn;
+    path: {
+        /**
+         * Ticket Id
+         */
+        ticket_id: number;
+    };
+    query?: never;
+    url: '/wiki/tickets/{ticket_id}/retry';
+};
+
+export type RetryWikiTicketErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RetryWikiTicketError = RetryWikiTicketErrors[keyof RetryWikiTicketErrors];
+
+export type RetryWikiTicketResponses = {
+    /**
+     * Successful Response
+     */
+    200: WikiTicketDetail;
+};
+
+export type RetryWikiTicketResponse = RetryWikiTicketResponses[keyof RetryWikiTicketResponses];
+
+export type CancelWikiTicketData = {
+    body: ReasonIn;
+    path: {
+        /**
+         * Ticket Id
+         */
+        ticket_id: number;
+    };
+    query?: never;
+    url: '/wiki/tickets/{ticket_id}/cancel';
+};
+
+export type CancelWikiTicketErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CancelWikiTicketError = CancelWikiTicketErrors[keyof CancelWikiTicketErrors];
+
+export type CancelWikiTicketResponses = {
+    /**
+     * Successful Response
+     */
+    200: WikiTicketDetail;
+};
+
+export type CancelWikiTicketResponse = CancelWikiTicketResponses[keyof CancelWikiTicketResponses];
+
+export type RejectWikiTicketData = {
+    body: ReasonIn;
+    path: {
+        /**
+         * Ticket Id
+         */
+        ticket_id: number;
+    };
+    query?: never;
+    url: '/wiki/tickets/{ticket_id}/reject';
+};
+
+export type RejectWikiTicketErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RejectWikiTicketError = RejectWikiTicketErrors[keyof RejectWikiTicketErrors];
+
+export type RejectWikiTicketResponses = {
+    /**
+     * Successful Response
+     */
+    200: WikiTicketDetail;
+};
+
+export type RejectWikiTicketResponse = RejectWikiTicketResponses[keyof RejectWikiTicketResponses];
+
+export type CommitWikiDraftData = {
+    body: CommitDraftIn;
+    path: {
+        /**
+         * Draft Id
+         */
+        draft_id: number;
+    };
+    query?: never;
+    url: '/wiki/drafts/{draft_id}/commit';
+};
+
+export type CommitWikiDraftErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CommitWikiDraftError = CommitWikiDraftErrors[keyof CommitWikiDraftErrors];
+
+export type CommitWikiDraftResponses = {
+    /**
+     * Successful Response
+     */
+    200: CommitDraftOut;
+};
+
+export type CommitWikiDraftResponse = CommitWikiDraftResponses[keyof CommitWikiDraftResponses];
+
+export type ListWikiWorkspacesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/wiki/workspaces';
+};
+
+export type ListWikiWorkspacesResponses = {
+    /**
+     * Response List Wiki Workspaces
+     *
+     * Successful Response
+     */
+    200: Array<WikiWorkspaceOut>;
+};
+
+export type ListWikiWorkspacesResponse = ListWikiWorkspacesResponses[keyof ListWikiWorkspacesResponses];
+
+export type DeleteWikiWorkspaceData = {
+    body?: never;
+    path: {
+        /**
+         * Scope Id
+         */
+        scope_id: string;
+    };
+    query?: never;
+    url: '/wiki/workspaces/{scope_id}';
+};
+
+export type DeleteWikiWorkspaceErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DeleteWikiWorkspaceError = DeleteWikiWorkspaceErrors[keyof DeleteWikiWorkspaceErrors];
+
+export type DeleteWikiWorkspaceResponses = {
+    /**
+     * Successful Response
+     */
+    200: Ok;
+};
+
+export type DeleteWikiWorkspaceResponse = DeleteWikiWorkspaceResponses[keyof DeleteWikiWorkspaceResponses];
+
+export type PutWikiWorkspaceData = {
+    body: WikiWorkspaceIn;
+    path: {
+        /**
+         * Scope Id
+         */
+        scope_id: string;
+    };
+    query?: never;
+    url: '/wiki/workspaces/{scope_id}';
+};
+
+export type PutWikiWorkspaceErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type PutWikiWorkspaceError = PutWikiWorkspaceErrors[keyof PutWikiWorkspaceErrors];
+
+export type PutWikiWorkspaceResponses = {
+    /**
+     * Successful Response
+     */
+    200: WikiWorkspaceOut;
+};
+
+export type PutWikiWorkspaceResponse = PutWikiWorkspaceResponses[keyof PutWikiWorkspaceResponses];
+
+export type ListWikiApproversData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Scope Id
+         */
+        scope_id?: string | null;
+    };
+    url: '/wiki/approvers';
+};
+
+export type ListWikiApproversErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListWikiApproversError = ListWikiApproversErrors[keyof ListWikiApproversErrors];
+
+export type ListWikiApproversResponses = {
+    /**
+     * Response List Wiki Approvers
+     *
+     * Successful Response
+     */
+    200: Array<WikiApproverOut>;
+};
+
+export type ListWikiApproversResponse = ListWikiApproversResponses[keyof ListWikiApproversResponses];
+
+export type UpsertWikiApproverData = {
+    body: WikiApproverIn;
+    path?: never;
+    query?: never;
+    url: '/wiki/approvers';
+};
+
+export type UpsertWikiApproverErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type UpsertWikiApproverError = UpsertWikiApproverErrors[keyof UpsertWikiApproverErrors];
+
+export type UpsertWikiApproverResponses = {
+    /**
+     * Successful Response
+     */
+    200: WikiApproverOut;
+};
+
+export type UpsertWikiApproverResponse = UpsertWikiApproverResponses[keyof UpsertWikiApproverResponses];
+
+export type DeleteWikiApproverData = {
+    body?: never;
+    path: {
+        /**
+         * Approver Id
+         */
+        approver_id: number;
+    };
+    query?: never;
+    url: '/wiki/approvers/{approver_id}';
+};
+
+export type DeleteWikiApproverErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DeleteWikiApproverError = DeleteWikiApproverErrors[keyof DeleteWikiApproverErrors];
+
+export type DeleteWikiApproverResponses = {
+    /**
+     * Successful Response
+     */
+    200: Ok;
+};
+
+export type DeleteWikiApproverResponse = DeleteWikiApproverResponses[keyof DeleteWikiApproverResponses];
+
+export type ListWikiRulesData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Site
+         */
+        site?: string | null;
+        /**
+         * Status
+         */
+        status?: string | null;
+    };
+    url: '/wiki/rules';
+};
+
+export type ListWikiRulesErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListWikiRulesError = ListWikiRulesErrors[keyof ListWikiRulesErrors];
+
+export type ListWikiRulesResponses = {
+    /**
+     * Response List Wiki Rules
+     *
+     * Successful Response
+     */
+    200: Array<WikiRuleOut>;
+};
+
+export type ListWikiRulesResponse = ListWikiRulesResponses[keyof ListWikiRulesResponses];
+
+export type SaveWikiRuleData = {
+    body: WikiRuleIn;
+    path?: never;
+    query?: never;
+    url: '/wiki/rules';
+};
+
+export type SaveWikiRuleErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SaveWikiRuleError = SaveWikiRuleErrors[keyof SaveWikiRuleErrors];
+
+export type SaveWikiRuleResponses = {
+    /**
+     * Successful Response
+     */
+    200: WikiRuleOut;
+};
+
+export type SaveWikiRuleResponse = SaveWikiRuleResponses[keyof SaveWikiRuleResponses];
+
+export type SetWikiRuleStatusData = {
+    body: WikiRuleStatusIn;
+    path: {
+        /**
+         * Rule Id
+         */
+        rule_id: number;
+    };
+    query?: never;
+    url: '/wiki/rules/{rule_id}/status';
+};
+
+export type SetWikiRuleStatusErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SetWikiRuleStatusError = SetWikiRuleStatusErrors[keyof SetWikiRuleStatusErrors];
+
+export type SetWikiRuleStatusResponses = {
+    /**
+     * Successful Response
+     */
+    200: WikiRuleOut;
+};
+
+export type SetWikiRuleStatusResponse = SetWikiRuleStatusResponses[keyof SetWikiRuleStatusResponses];

@@ -1,13 +1,41 @@
+"""PRTS / 明日方舟 Torappu 解包资源站数据源与配置。
+
+保留原 ``torappu`` 配置段名，复用已有 ``TORAPPU_API_URL`` / ``TORAPPU_AUTH_TOKEN``
+以及数据库中的配置与 WebUI 运维页。
+"""
+
 from typing import Any
 from urllib.parse import quote
 
 import httpx
+from nonebot import get_plugin_config
+from pydantic import BaseModel, ConfigDict, Field
 
-from .config import plugin_config
+from src.providers.settings import register
+
+
+class TorappuConfig(BaseModel):
+    model_config = ConfigDict(use_attribute_docstrings=True)
+
+    torappu_api_url: str = "https://torappu.prts.wiki"
+    """torappu 接口地址"""
+    torappu_auth_token: str | None = Field(
+        default=None, json_schema_extra={"secret": True}
+    )
+    """发起重跑用的 token，不配时重跑不可用"""
+
+
+torappu_config = register(
+    "torappu",
+    TorappuConfig,
+    title="Torappu",
+    description="明日方舟解包数据查询与重跑",
+    env=lambda: get_plugin_config(TorappuConfig),
+)
 
 
 def _api_url(path: str) -> httpx.URL:
-    return httpx.URL(plugin_config.torappu_api_url).join(path)
+    return httpx.URL(torappu_config.torappu_api_url).join(path)
 
 
 async def _get_json(path: str, params: dict[str, Any] | None = None) -> Any:
@@ -15,6 +43,27 @@ async def _get_json(path: str, params: dict[str, Any] | None = None) -> Any:
         resp = await client.get(_api_url(path), params=params)
     resp.raise_for_status()
     return resp.json()
+
+
+def find_version(versions: list[dict[str, Any]], key: str) -> int | None:
+    """按版本 ID 或 res 版本号查找，返回列表下标。"""
+    for index, version in enumerate(versions):
+        if key in (str(version["id"]), version["resVersion"]):
+            return index
+    return None
+
+
+async def resolve_version(key: str | None = None) -> dict[str, Any]:
+    """按版本 ID 或 res 版本号解析版本，缺省时返回最新版本。"""
+    versions = await list_versions()
+    if not versions:
+        raise ValueError("Torappu 版本列表为空")
+    if key is None or not key.strip():
+        return versions[-1]
+    idx = find_version(versions, key.strip())
+    if idx is None:
+        raise ValueError(f"未找到 Torappu 版本：{key}")
+    return versions[idx]
 
 
 async def get_health() -> dict[str, Any]:
@@ -94,7 +143,7 @@ async def launch_container(
     async with httpx.AsyncClient(timeout=60) as client:
         resp = await client.post(
             _api_url("/api/v1/docker/launch"),
-            headers={"torappu-auth": plugin_config.torappu_auth_token or ""},
+            headers={"torappu-auth": torappu_config.torappu_auth_token or ""},
             json=payload,
         )
     resp.raise_for_status()

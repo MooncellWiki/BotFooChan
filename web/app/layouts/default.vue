@@ -20,6 +20,14 @@ const navSections: { title?: string, items: NavEntry[] }[] = [
     ],
   },
   {
+    title: 'Wiki 协作',
+    items: [
+      { label: '工单与审阅', icon: 'i-lucide-clipboard-check', to: '/wiki/tickets', suffix: 'wiki tickets diff approval' },
+      { label: '工作区与审批人', icon: 'i-lucide-shield-check', to: '/wiki/workspaces', suffix: 'wiki workspace approvers' },
+      { label: '编辑规范库', icon: 'i-lucide-book-open-check', to: '/wiki/rules', suffix: 'wiki rules' },
+    ],
+  },
+  {
     title: 'LLM',
     items: [
       { label: '模型', icon: 'i-lucide-brain-circuit', to: '/llm/models', suffix: 'models providers' },

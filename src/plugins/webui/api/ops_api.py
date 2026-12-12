@@ -195,11 +195,9 @@ class TorappuVersion(BaseModel):
 
 
 def _torappu() -> Any:
-    if nonebot.get_plugin("torappu") is None:
-        raise unavailable("torappu 插件没有加载")
-    from src.plugins.torappu import data_source
+    from src.providers.gamedata import torappu
 
-    return data_source
+    return torappu
 
 
 @router.get("/torappu/versions")
@@ -234,11 +232,9 @@ class RelaunchResult(BaseModel):
 
 @router.post("/torappu/relaunch")
 async def relaunch_torappu(body: RelaunchIn, admin: CurrentAdmin) -> RelaunchResult:
-    """发起 torappu 重跑（等同 /重跑）"""
-    from src.plugins.torappu.config import plugin_config
-
+    """发起 torappu 重跑"""
     source = _torappu()
-    if not plugin_config.torappu_auth_token:
+    if not source.torappu_config.torappu_auth_token:
         raise unavailable("没配 torappu 的 token，发起不了重跑")
     versions = {int(v["id"]): v for v in await source.list_versions()}
     target = versions.get(body.version_id)

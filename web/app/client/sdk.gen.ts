@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AddAdminData, AddAdminErrors, AddAdminResponses, AddBisonSubscriptionData, AddBisonSubscriptionErrors, AddBisonSubscriptionResponses, AddFgoGroupData, AddFgoGroupErrors, AddFgoGroupResponses, ControlJobData, ControlJobErrors, ControlJobResponses, DeleteBindingData, DeleteBindingErrors, DeleteBindingResponses, DeleteBisonCookieData, DeleteBisonCookieErrors, DeleteBisonCookieResponses, DeleteBisonSubscriptionData, DeleteBisonSubscriptionErrors, DeleteBisonSubscriptionResponses, DeleteGithubSubscriptionData, DeleteGithubSubscriptionErrors, DeleteGithubSubscriptionResponses, DeleteMemoryData, DeleteMemoryErrors, DeleteMemoryResponses, DeleteModelData, DeleteModelErrors, DeleteModelResponses, DeleteProviderData, DeleteProviderErrors, DeleteProviderResponses, GetBisonData, GetBisonResponses, GetGithubData, GetGithubResponses, GetInvocationData, GetInvocationErrors, GetInvocationFiltersData, GetInvocationFiltersResponses, GetInvocationResponses, GetInvocationStatsData, GetInvocationStatsErrors, GetInvocationStatsResponses, GetLlmData, GetLlmResponses, GetLogsData, GetLogsErrors, GetLogsResponses, GetMeData, GetMemoryDetailData, GetMemoryDetailErrors, GetMemoryDetailResponses, GetMeResponses, GetOverviewData, GetOverviewResponses, GetSettingsData, GetSettingsErrors, GetSettingsHistoryData, GetSettingsHistoryErrors, GetSettingsHistoryResponses, GetSettingsResponses, ListAdminsData, ListAdminsResponses, ListAuditData, ListAuditErrors, ListAuditResponses, ListBindingsData, ListBindingsResponses, ListFgoGroupsData, ListFgoGroupsResponses, ListInvocationsData, ListInvocationsErrors, ListInvocationsResponses, ListJobsData, ListJobsResponses, ListMemoriesData, ListMemoriesErrors, ListMemoriesResponses, ListPluginsData, ListPluginsResponses, ListPromptsData, ListPromptsResponses, ListRemoteModelsData, ListRemoteModelsErrors, ListRemoteModelsResponses, ListRoutesData, ListRoutesResponses, ListSettingsData, ListSettingsResponses, ListTorappuVersionsData, ListTorappuVersionsErrors, ListTorappuVersionsResponses, LogoutData, LogoutResponses, PutMemoryData, PutMemoryErrors, PutMemoryResponses, PutModelData, PutModelErrors, PutModelResponses, PutPromptData, PutPromptErrors, PutPromptResponses, PutProviderData, PutProviderErrors, PutProviderResponses, PutRouteData, PutRouteErrors, PutRouteResponses, PutSettingsData, PutSettingsErrors, PutSettingsResponses, RelaunchTorappuData, RelaunchTorappuErrors, RelaunchTorappuResponses, RemoveAdminData, RemoveAdminErrors, RemoveAdminResponses, RemoveFgoGroupData, RemoveFgoGroupErrors, RemoveFgoGroupResponses, TestModelData, TestModelErrors, TestModelResponses, UnauthGithubUserData, UnauthGithubUserErrors, UnauthGithubUserResponses, UnbindGithubGroupData, UnbindGithubGroupErrors, UnbindGithubGroupResponses, UpdateBisonSubscriptionData, UpdateBisonSubscriptionErrors, UpdateBisonSubscriptionResponses } from './types.gen';
+import type { AddAdminData, AddAdminErrors, AddAdminResponses, AddBisonSubscriptionData, AddBisonSubscriptionErrors, AddBisonSubscriptionResponses, AddFgoGroupData, AddFgoGroupErrors, AddFgoGroupResponses, CancelWikiTicketData, CancelWikiTicketErrors, CancelWikiTicketResponses, CommitWikiDraftData, CommitWikiDraftErrors, CommitWikiDraftResponses, ControlJobData, ControlJobErrors, ControlJobResponses, DeleteBindingData, DeleteBindingErrors, DeleteBindingResponses, DeleteBisonCookieData, DeleteBisonCookieErrors, DeleteBisonCookieResponses, DeleteBisonSubscriptionData, DeleteBisonSubscriptionErrors, DeleteBisonSubscriptionResponses, DeleteGithubSubscriptionData, DeleteGithubSubscriptionErrors, DeleteGithubSubscriptionResponses, DeleteMemoryData, DeleteMemoryErrors, DeleteMemoryResponses, DeleteModelData, DeleteModelErrors, DeleteModelResponses, DeleteProviderData, DeleteProviderErrors, DeleteProviderResponses, DeleteWikiApproverData, DeleteWikiApproverErrors, DeleteWikiApproverResponses, DeleteWikiWorkspaceData, DeleteWikiWorkspaceErrors, DeleteWikiWorkspaceResponses, GetBisonData, GetBisonResponses, GetGithubData, GetGithubResponses, GetInvocationData, GetInvocationErrors, GetInvocationFiltersData, GetInvocationFiltersResponses, GetInvocationResponses, GetInvocationStatsData, GetInvocationStatsErrors, GetInvocationStatsResponses, GetLlmData, GetLlmResponses, GetLogsData, GetLogsErrors, GetLogsResponses, GetMeData, GetMemoryDetailData, GetMemoryDetailErrors, GetMemoryDetailResponses, GetMeResponses, GetOverviewData, GetOverviewResponses, GetSettingsData, GetSettingsErrors, GetSettingsHistoryData, GetSettingsHistoryErrors, GetSettingsHistoryResponses, GetSettingsResponses, GetWikiTicketData, GetWikiTicketErrors, GetWikiTicketResponses, ListAdminsData, ListAdminsResponses, ListAuditData, ListAuditErrors, ListAuditResponses, ListBindingsData, ListBindingsResponses, ListFgoGroupsData, ListFgoGroupsResponses, ListInvocationsData, ListInvocationsErrors, ListInvocationsResponses, ListJobsData, ListJobsResponses, ListMemoriesData, ListMemoriesErrors, ListMemoriesResponses, ListPluginsData, ListPluginsResponses, ListPromptsData, ListPromptsResponses, ListRemoteModelsData, ListRemoteModelsErrors, ListRemoteModelsResponses, ListRoutesData, ListRoutesResponses, ListSettingsData, ListSettingsResponses, ListTorappuVersionsData, ListTorappuVersionsErrors, ListTorappuVersionsResponses, ListWikiApproversData, ListWikiApproversErrors, ListWikiApproversResponses, ListWikiRulesData, ListWikiRulesErrors, ListWikiRulesResponses, ListWikiTicketsData, ListWikiTicketsErrors, ListWikiTicketsResponses, ListWikiWorkspacesData, ListWikiWorkspacesResponses, LogoutData, LogoutResponses, PutMemoryData, PutMemoryErrors, PutMemoryResponses, PutModelData, PutModelErrors, PutModelResponses, PutPromptData, PutPromptErrors, PutPromptResponses, PutProviderData, PutProviderErrors, PutProviderResponses, PutRouteData, PutRouteErrors, PutRouteResponses, PutSettingsData, PutSettingsErrors, PutSettingsResponses, PutWikiWorkspaceData, PutWikiWorkspaceErrors, PutWikiWorkspaceResponses, RejectWikiTicketData, RejectWikiTicketErrors, RejectWikiTicketResponses, RelaunchTorappuData, RelaunchTorappuErrors, RelaunchTorappuResponses, RemoveAdminData, RemoveAdminErrors, RemoveAdminResponses, RemoveFgoGroupData, RemoveFgoGroupErrors, RemoveFgoGroupResponses, RetryWikiTicketData, RetryWikiTicketErrors, RetryWikiTicketResponses, SaveWikiRuleData, SaveWikiRuleErrors, SaveWikiRuleResponses, SetWikiRuleStatusData, SetWikiRuleStatusErrors, SetWikiRuleStatusResponses, TellWikiTicketData, TellWikiTicketErrors, TellWikiTicketResponses, TestModelData, TestModelErrors, TestModelResponses, UnauthGithubUserData, UnauthGithubUserErrors, UnauthGithubUserResponses, UnbindGithubGroupData, UnbindGithubGroupErrors, UnbindGithubGroupResponses, UpdateBisonSubscriptionData, UpdateBisonSubscriptionErrors, UpdateBisonSubscriptionResponses, UpsertWikiApproverData, UpsertWikiApproverErrors, UpsertWikiApproverResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -280,7 +280,7 @@ export const listTorappuVersions = <ThrowOnError extends boolean = false>(option
 /**
  * Relaunch Torappu
  *
- * 发起 torappu 重跑（等同 /重跑）
+ * 发起 torappu 重跑
  */
 export const relaunchTorappu = <ThrowOnError extends boolean = false>(options: Options<RelaunchTorappuData, ThrowOnError>): RequestResult<RelaunchTorappuResponses, RelaunchTorappuErrors, ThrowOnError> => (options.client ?? client).post<RelaunchTorappuResponses, RelaunchTorappuErrors, ThrowOnError>({
     url: '/torappu/relaunch',
@@ -440,6 +440,181 @@ export const getMemoryDetail = <ThrowOnError extends boolean = false>(options: O
  */
 export const putMemory = <ThrowOnError extends boolean = false>(options: Options<PutMemoryData, ThrowOnError>): RequestResult<PutMemoryResponses, PutMemoryErrors, ThrowOnError> => (options.client ?? client).put<PutMemoryResponses, PutMemoryErrors, ThrowOnError>({
     url: '/memories/{user_id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * List Wiki Tickets
+ *
+ * Wiki 后台工单列表、并发池状态与站点凭据概览
+ */
+export const listWikiTickets = <ThrowOnError extends boolean = false>(options?: Options<ListWikiTicketsData, ThrowOnError>): RequestResult<ListWikiTicketsResponses, ListWikiTicketsErrors, ThrowOnError> => (options?.client ?? client).get<ListWikiTicketsResponses, ListWikiTicketsErrors, ThrowOnError>({ url: '/wiki/tickets', ...options });
+
+/**
+ * Get Wiki Ticket
+ *
+ * 单张工单的完整详情、报告历史、Worker 工具轨迹与草稿 Diff
+ */
+export const getWikiTicket = <ThrowOnError extends boolean = false>(options: Options<GetWikiTicketData, ThrowOnError>): RequestResult<GetWikiTicketResponses, GetWikiTicketErrors, ThrowOnError> => (options.client ?? client).get<GetWikiTicketResponses, GetWikiTicketErrors, ThrowOnError>({ url: '/wiki/tickets/{ticket_id}', ...options });
+
+/**
+ * Tell Wiki Ticket
+ *
+ * 向运行中的 Worker 补充指令，或带修改意见冷续原工单
+ */
+export const tellWikiTicket = <ThrowOnError extends boolean = false>(options: Options<TellWikiTicketData, ThrowOnError>): RequestResult<TellWikiTicketResponses, TellWikiTicketErrors, ThrowOnError> => (options.client ?? client).post<TellWikiTicketResponses, TellWikiTicketErrors, ThrowOnError>({
+    url: '/wiki/tickets/{ticket_id}/tell',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Retry Wiki Ticket
+ *
+ * 使用人工保留槽接续一张工单
+ */
+export const retryWikiTicket = <ThrowOnError extends boolean = false>(options: Options<RetryWikiTicketData, ThrowOnError>): RequestResult<RetryWikiTicketResponses, RetryWikiTicketErrors, ThrowOnError> => (options.client ?? client).post<RetryWikiTicketResponses, RetryWikiTicketErrors, ThrowOnError>({
+    url: '/wiki/tickets/{ticket_id}/retry',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Cancel Wiki Ticket
+ *
+ * 取消工单（保留上下文，可随时接续）
+ */
+export const cancelWikiTicket = <ThrowOnError extends boolean = false>(options: Options<CancelWikiTicketData, ThrowOnError>): RequestResult<CancelWikiTicketResponses, CancelWikiTicketErrors, ThrowOnError> => (options.client ?? client).post<CancelWikiTicketResponses, CancelWikiTicketErrors, ThrowOnError>({
+    url: '/wiki/tickets/{ticket_id}/cancel',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Reject Wiki Ticket
+ *
+ * 驳回工单下的全部待审草稿并关闭工单
+ */
+export const rejectWikiTicket = <ThrowOnError extends boolean = false>(options: Options<RejectWikiTicketData, ThrowOnError>): RequestResult<RejectWikiTicketResponses, RejectWikiTicketErrors, ThrowOnError> => (options.client ?? client).post<RejectWikiTicketResponses, RejectWikiTicketErrors, ThrowOnError>({
+    url: '/wiki/tickets/{ticket_id}/reject',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Commit Wiki Draft
+ *
+ * WebUI 管理员直接批准（可带微调正文）并确定性写入 MediaWiki
+ */
+export const commitWikiDraft = <ThrowOnError extends boolean = false>(options: Options<CommitWikiDraftData, ThrowOnError>): RequestResult<CommitWikiDraftResponses, CommitWikiDraftErrors, ThrowOnError> => (options.client ?? client).post<CommitWikiDraftResponses, CommitWikiDraftErrors, ThrowOnError>({
+    url: '/wiki/drafts/{draft_id}/commit',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * List Wiki Workspaces
+ *
+ * 已登记的群/会话 Wiki 工作区配置
+ */
+export const listWikiWorkspaces = <ThrowOnError extends boolean = false>(options?: Options<ListWikiWorkspacesData, ThrowOnError>): RequestResult<ListWikiWorkspacesResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListWikiWorkspacesResponses, unknown, ThrowOnError>({ url: '/wiki/workspaces', ...options });
+
+/**
+ * Delete Wiki Workspace
+ *
+ * 删除群工作区配置
+ */
+export const deleteWikiWorkspace = <ThrowOnError extends boolean = false>(options: Options<DeleteWikiWorkspaceData, ThrowOnError>): RequestResult<DeleteWikiWorkspaceResponses, DeleteWikiWorkspaceErrors, ThrowOnError> => (options.client ?? client).delete<DeleteWikiWorkspaceResponses, DeleteWikiWorkspaceErrors, ThrowOnError>({ url: '/wiki/workspaces/{scope_id}', ...options });
+
+/**
+ * Put Wiki Workspace
+ *
+ * 新增或更新群 Wiki 工作区配置
+ */
+export const putWikiWorkspace = <ThrowOnError extends boolean = false>(options: Options<PutWikiWorkspaceData, ThrowOnError>): RequestResult<PutWikiWorkspaceResponses, PutWikiWorkspaceErrors, ThrowOnError> => (options.client ?? client).put<PutWikiWorkspaceResponses, PutWikiWorkspaceErrors, ThrowOnError>({
+    url: '/wiki/workspaces/{scope_id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * List Wiki Approvers
+ *
+ * 群内 Wiki 写入审批人名单（含待确认申请）
+ */
+export const listWikiApprovers = <ThrowOnError extends boolean = false>(options?: Options<ListWikiApproversData, ThrowOnError>): RequestResult<ListWikiApproversResponses, ListWikiApproversErrors, ThrowOnError> => (options?.client ?? client).get<ListWikiApproversResponses, ListWikiApproversErrors, ThrowOnError>({ url: '/wiki/approvers', ...options });
+
+/**
+ * Upsert Wiki Approver
+ *
+ * 添加、更新或激活一名 Wiki 写入审批人
+ */
+export const upsertWikiApprover = <ThrowOnError extends boolean = false>(options: Options<UpsertWikiApproverData, ThrowOnError>): RequestResult<UpsertWikiApproverResponses, UpsertWikiApproverErrors, ThrowOnError> => (options.client ?? client).post<UpsertWikiApproverResponses, UpsertWikiApproverErrors, ThrowOnError>({
+    url: '/wiki/approvers',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Delete Wiki Approver
+ *
+ * 撤销审批人权限
+ */
+export const deleteWikiApprover = <ThrowOnError extends boolean = false>(options: Options<DeleteWikiApproverData, ThrowOnError>): RequestResult<DeleteWikiApproverResponses, DeleteWikiApproverErrors, ThrowOnError> => (options.client ?? client).delete<DeleteWikiApproverResponses, DeleteWikiApproverErrors, ThrowOnError>({ url: '/wiki/approvers/{approver_id}', ...options });
+
+/**
+ * List Wiki Rules
+ *
+ * 列出分站点 Wiki 编辑规范（含待审核候选与已激活正式规则）
+ */
+export const listWikiRules = <ThrowOnError extends boolean = false>(options?: Options<ListWikiRulesData, ThrowOnError>): RequestResult<ListWikiRulesResponses, ListWikiRulesErrors, ThrowOnError> => (options?.client ?? client).get<ListWikiRulesResponses, ListWikiRulesErrors, ThrowOnError>({ url: '/wiki/rules', ...options });
+
+/**
+ * Save Wiki Rule
+ *
+ * 新建或更新一条 Wiki 编辑规范
+ */
+export const saveWikiRule = <ThrowOnError extends boolean = false>(options: Options<SaveWikiRuleData, ThrowOnError>): RequestResult<SaveWikiRuleResponses, SaveWikiRuleErrors, ThrowOnError> => (options.client ?? client).post<SaveWikiRuleResponses, SaveWikiRuleErrors, ThrowOnError>({
+    url: '/wiki/rules',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Set Wiki Rule Status
+ *
+ * 激活待审候选规则或作废旧规则
+ */
+export const setWikiRuleStatus = <ThrowOnError extends boolean = false>(options: Options<SetWikiRuleStatusData, ThrowOnError>): RequestResult<SetWikiRuleStatusResponses, SetWikiRuleStatusErrors, ThrowOnError> => (options.client ?? client).patch<SetWikiRuleStatusResponses, SetWikiRuleStatusErrors, ThrowOnError>({
+    url: '/wiki/rules/{rule_id}/status',
     ...options,
     headers: {
         'Content-Type': 'application/json',

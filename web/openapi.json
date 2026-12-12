@@ -1460,7 +1460,7 @@
           "ops"
         ],
         "summary": "Relaunch Torappu",
-        "description": "发起 torappu 重跑（等同 /重跑）",
+        "description": "发起 torappu 重跑",
         "operationId": "relaunch_torappu",
         "requestBody": {
           "content": {
@@ -2247,6 +2247,843 @@
           }
         }
       }
+    },
+    "/wiki/tickets": {
+      "get": {
+        "tags": [
+          "wiki"
+        ],
+        "summary": "List Wiki Tickets",
+        "description": "Wiki 后台工单列表、并发池状态与站点凭据概览",
+        "operationId": "list_wiki_tickets",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "open",
+                    "ended"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "site",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Site"
+            }
+          },
+          {
+            "name": "scope_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scope Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiTicketList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wiki/tickets/{ticket_id}": {
+      "get": {
+        "tags": [
+          "wiki"
+        ],
+        "summary": "Get Wiki Ticket",
+        "description": "单张工单的完整详情、报告历史、Worker 工具轨迹与草稿 Diff",
+        "operationId": "get_wiki_ticket",
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Ticket Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiTicketDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wiki/tickets/{ticket_id}/tell": {
+      "post": {
+        "tags": [
+          "wiki"
+        ],
+        "summary": "Tell Wiki Ticket",
+        "description": "向运行中的 Worker 补充指令，或带修改意见冷续原工单",
+        "operationId": "tell_wiki_ticket",
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Ticket Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TellTicketIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiTicketDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wiki/tickets/{ticket_id}/retry": {
+      "post": {
+        "tags": [
+          "wiki"
+        ],
+        "summary": "Retry Wiki Ticket",
+        "description": "使用人工保留槽接续一张工单",
+        "operationId": "retry_wiki_ticket",
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Ticket Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetryTicketIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiTicketDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wiki/tickets/{ticket_id}/cancel": {
+      "post": {
+        "tags": [
+          "wiki"
+        ],
+        "summary": "Cancel Wiki Ticket",
+        "description": "取消工单（保留上下文，可随时接续）",
+        "operationId": "cancel_wiki_ticket",
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Ticket Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiTicketDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wiki/tickets/{ticket_id}/reject": {
+      "post": {
+        "tags": [
+          "wiki"
+        ],
+        "summary": "Reject Wiki Ticket",
+        "description": "驳回工单下的全部待审草稿并关闭工单",
+        "operationId": "reject_wiki_ticket",
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Ticket Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiTicketDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wiki/drafts/{draft_id}/commit": {
+      "post": {
+        "tags": [
+          "wiki"
+        ],
+        "summary": "Commit Wiki Draft",
+        "description": "WebUI 管理员直接批准（可带微调正文）并确定性写入 MediaWiki",
+        "operationId": "commit_wiki_draft",
+        "parameters": [
+          {
+            "name": "draft_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Draft Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommitDraftIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommitDraftOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wiki/workspaces": {
+      "get": {
+        "tags": [
+          "wiki"
+        ],
+        "summary": "List Wiki Workspaces",
+        "description": "已登记的群/会话 Wiki 工作区配置",
+        "operationId": "list_wiki_workspaces",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WikiWorkspaceOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Wiki Workspaces"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wiki/workspaces/{scope_id}": {
+      "put": {
+        "tags": [
+          "wiki"
+        ],
+        "summary": "Put Wiki Workspace",
+        "description": "新增或更新群 Wiki 工作区配置",
+        "operationId": "put_wiki_workspace",
+        "parameters": [
+          {
+            "name": "scope_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Scope Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WikiWorkspaceIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiWorkspaceOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "wiki"
+        ],
+        "summary": "Delete Wiki Workspace",
+        "description": "删除群工作区配置",
+        "operationId": "delete_wiki_workspace",
+        "parameters": [
+          {
+            "name": "scope_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Scope Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wiki/approvers": {
+      "get": {
+        "tags": [
+          "wiki"
+        ],
+        "summary": "List Wiki Approvers",
+        "description": "群内 Wiki 写入审批人名单（含待确认申请）",
+        "operationId": "list_wiki_approvers",
+        "parameters": [
+          {
+            "name": "scope_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scope Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WikiApproverOut"
+                  },
+                  "title": "Response List Wiki Approvers"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "wiki"
+        ],
+        "summary": "Upsert Wiki Approver",
+        "description": "添加、更新或激活一名 Wiki 写入审批人",
+        "operationId": "upsert_wiki_approver",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WikiApproverIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiApproverOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wiki/approvers/{approver_id}": {
+      "delete": {
+        "tags": [
+          "wiki"
+        ],
+        "summary": "Delete Wiki Approver",
+        "description": "撤销审批人权限",
+        "operationId": "delete_wiki_approver",
+        "parameters": [
+          {
+            "name": "approver_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Approver Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wiki/rules": {
+      "get": {
+        "tags": [
+          "wiki"
+        ],
+        "summary": "List Wiki Rules",
+        "description": "列出分站点 Wiki 编辑规范（含待审核候选与已激活正式规则）",
+        "operationId": "list_wiki_rules",
+        "parameters": [
+          {
+            "name": "site",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Site"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WikiRuleOut"
+                  },
+                  "title": "Response List Wiki Rules"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "wiki"
+        ],
+        "summary": "Save Wiki Rule",
+        "description": "新建或更新一条 Wiki 编辑规范",
+        "operationId": "save_wiki_rule",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WikiRuleIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiRuleOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wiki/rules/{rule_id}/status": {
+      "patch": {
+        "tags": [
+          "wiki"
+        ],
+        "summary": "Set Wiki Rule Status",
+        "description": "激活待审候选规则或作废旧规则",
+        "operationId": "set_wiki_rule_status",
+        "parameters": [
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Rule Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WikiRuleStatusIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiRuleOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2677,6 +3514,69 @@
           "connected_at"
         ],
         "title": "BotInfo"
+      },
+      "CommitDraftIn": {
+        "properties": {
+          "override_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Text"
+          },
+          "override_summary": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 450
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Summary"
+          }
+        },
+        "type": "object",
+        "title": "CommitDraftIn"
+      },
+      "CommitDraftOut": {
+        "properties": {
+          "draft": {
+            "$ref": "#/components/schemas/TicketDraftDetail"
+          },
+          "new_rev_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Rev Id"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "nochange": {
+            "type": "boolean",
+            "title": "Nochange"
+          }
+        },
+        "type": "object",
+        "required": [
+          "draft",
+          "new_rev_id",
+          "url",
+          "nochange"
+        ],
+        "title": "CommitDraftOut"
       },
       "Component": {
         "properties": {
@@ -4274,6 +5174,18 @@
         ],
         "title": "ProviderOut"
       },
+      "ReasonIn": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Reason",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "ReasonIn"
+      },
       "RelaunchIn": {
         "properties": {
           "version_id": {
@@ -4357,6 +5269,24 @@
         },
         "type": "object",
         "title": "RemoteModels"
+      },
+      "RetryTicketIn": {
+        "properties": {
+          "instruction": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instruction"
+          }
+        },
+        "type": "object",
+        "title": "RetryTicketIn"
       },
       "Route": {
         "properties": {
@@ -4606,6 +5536,361 @@
         ],
         "title": "SectionSummary"
       },
+      "TellTicketIn": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "title": "TellTicketIn"
+      },
+      "TicketDraftDetail": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "site": {
+            "type": "string",
+            "title": "Site"
+          },
+          "page_title": {
+            "type": "string",
+            "title": "Page Title"
+          },
+          "namespace": {
+            "type": "integer",
+            "title": "Namespace"
+          },
+          "base_rev_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Rev Id"
+          },
+          "added_lines": {
+            "type": "integer",
+            "title": "Added Lines"
+          },
+          "removed_lines": {
+            "type": "integer",
+            "title": "Removed Lines"
+          },
+          "edit_summary": {
+            "type": "string",
+            "title": "Edit Summary"
+          },
+          "parse_ok": {
+            "type": "boolean",
+            "title": "Parse Ok"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "sandbox_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sandbox Url"
+          },
+          "committed_rev_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Committed Rev Id"
+          },
+          "committed_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Committed Url"
+          },
+          "original_text": {
+            "type": "string",
+            "title": "Original Text"
+          },
+          "proposed_text": {
+            "type": "string",
+            "title": "Proposed Text"
+          },
+          "unified_diff": {
+            "type": "string",
+            "title": "Unified Diff"
+          },
+          "parse_warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Parse Warnings"
+          },
+          "lua_errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Lua Errors"
+          },
+          "sandbox_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sandbox Title"
+          },
+          "approved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By"
+          },
+          "approved_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved At"
+          },
+          "commit_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit Error"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "site",
+          "page_title",
+          "namespace",
+          "base_rev_id",
+          "added_lines",
+          "removed_lines",
+          "edit_summary",
+          "parse_ok",
+          "status",
+          "sandbox_url",
+          "committed_rev_id",
+          "committed_url",
+          "original_text",
+          "proposed_text",
+          "unified_diff",
+          "parse_warnings",
+          "lua_errors",
+          "sandbox_title",
+          "approved_by",
+          "approved_at",
+          "commit_error",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "TicketDraftDetail"
+      },
+      "TicketDraftSummary": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "site": {
+            "type": "string",
+            "title": "Site"
+          },
+          "page_title": {
+            "type": "string",
+            "title": "Page Title"
+          },
+          "namespace": {
+            "type": "integer",
+            "title": "Namespace"
+          },
+          "base_rev_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Rev Id"
+          },
+          "added_lines": {
+            "type": "integer",
+            "title": "Added Lines"
+          },
+          "removed_lines": {
+            "type": "integer",
+            "title": "Removed Lines"
+          },
+          "edit_summary": {
+            "type": "string",
+            "title": "Edit Summary"
+          },
+          "parse_ok": {
+            "type": "boolean",
+            "title": "Parse Ok"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "sandbox_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sandbox Url"
+          },
+          "committed_rev_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Committed Rev Id"
+          },
+          "committed_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Committed Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "site",
+          "page_title",
+          "namespace",
+          "base_rev_id",
+          "added_lines",
+          "removed_lines",
+          "edit_summary",
+          "parse_ok",
+          "status",
+          "sandbox_url",
+          "committed_rev_id",
+          "committed_url"
+        ],
+        "title": "TicketDraftSummary"
+      },
+      "TicketReportOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "actor": {
+            "type": "string",
+            "title": "Actor"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "actor",
+          "summary",
+          "question",
+          "created_at"
+        ],
+        "title": "TicketReportOut"
+      },
       "TorappuVersion": {
         "properties": {
           "id": {
@@ -4674,6 +5959,788 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WikiApproverIn": {
+        "properties": {
+          "scope_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Scope Id"
+          },
+          "user_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "User Id"
+          },
+          "display_name": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Display Name",
+            "default": ""
+          },
+          "wiki_username": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Wiki Username",
+            "default": ""
+          },
+          "sites": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sites"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "pending"
+            ],
+            "title": "Status",
+            "default": "active"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scope_id",
+          "user_id"
+        ],
+        "title": "WikiApproverIn"
+      },
+      "WikiApproverOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "scope_id": {
+            "type": "string",
+            "title": "Scope Id"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          },
+          "wiki_username": {
+            "type": "string",
+            "title": "Wiki Username"
+          },
+          "sites": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sites"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "added_by": {
+            "type": "string",
+            "title": "Added By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "scope_id",
+          "user_id",
+          "display_name",
+          "wiki_username",
+          "sites",
+          "status",
+          "added_by",
+          "created_at"
+        ],
+        "title": "WikiApproverOut"
+      },
+      "WikiRuleIn": {
+        "properties": {
+          "site": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Site"
+          },
+          "slug": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Slug"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Content"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "candidate",
+              "active",
+              "superseded"
+            ],
+            "title": "Status",
+            "default": "active"
+          }
+        },
+        "type": "object",
+        "required": [
+          "site",
+          "slug",
+          "title",
+          "content"
+        ],
+        "title": "WikiRuleIn"
+      },
+      "WikiRuleOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "site": {
+            "type": "string",
+            "title": "Site"
+          },
+          "slug": {
+            "type": "string",
+            "title": "Slug"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "created_by": {
+            "type": "string",
+            "title": "Created By"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "site",
+          "slug",
+          "title",
+          "content",
+          "status",
+          "source",
+          "created_by",
+          "updated_at"
+        ],
+        "title": "WikiRuleOut"
+      },
+      "WikiRuleStatusIn": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "candidate",
+              "active",
+              "superseded"
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "WikiRuleStatusIn"
+      },
+      "WikiSiteStatus": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "api_url": {
+            "type": "string",
+            "title": "Api Url"
+          },
+          "has_credentials": {
+            "type": "boolean",
+            "title": "Has Credentials"
+          },
+          "sandbox_prefix": {
+            "type": "string",
+            "title": "Sandbox Prefix"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "api_url",
+          "has_credentials",
+          "sandbox_prefix"
+        ],
+        "title": "WikiSiteStatus"
+      },
+      "WikiTicketDetail": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "scope_id": {
+            "type": "string",
+            "title": "Scope Id"
+          },
+          "adapter": {
+            "type": "string",
+            "title": "Adapter"
+          },
+          "requester_id": {
+            "type": "string",
+            "title": "Requester Id"
+          },
+          "requester_name": {
+            "type": "string",
+            "title": "Requester Name"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "site": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site"
+          },
+          "priority": {
+            "type": "string",
+            "title": "Priority"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "assignment": {
+            "type": "string",
+            "title": "Assignment"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "stage": {
+            "type": "string",
+            "title": "Stage"
+          },
+          "stage_label": {
+            "type": "string",
+            "title": "Stage Label"
+          },
+          "delivered": {
+            "type": "boolean",
+            "title": "Delivered"
+          },
+          "stalled": {
+            "type": "boolean",
+            "title": "Stalled"
+          },
+          "worker_step_cursor": {
+            "type": "integer",
+            "title": "Worker Step Cursor"
+          },
+          "latest_report": {
+            "type": "string",
+            "title": "Latest Report"
+          },
+          "pending_draft_count": {
+            "type": "integer",
+            "title": "Pending Draft Count"
+          },
+          "drafts": {
+            "items": {
+              "$ref": "#/components/schemas/TicketDraftSummary"
+            },
+            "type": "array",
+            "title": "Drafts"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "goal": {
+            "type": "string",
+            "title": "Goal"
+          },
+          "context_text": {
+            "type": "string",
+            "title": "Context Text"
+          },
+          "ended_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended Reason"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "last_step_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Step At"
+          },
+          "worker_trace": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Worker Trace"
+          },
+          "reports": {
+            "items": {
+              "$ref": "#/components/schemas/TicketReportOut"
+            },
+            "type": "array",
+            "title": "Reports"
+          },
+          "draft_details": {
+            "items": {
+              "$ref": "#/components/schemas/TicketDraftDetail"
+            },
+            "type": "array",
+            "title": "Draft Details"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "revision",
+          "scope_id",
+          "adapter",
+          "requester_id",
+          "requester_name",
+          "title",
+          "site",
+          "priority",
+          "status",
+          "assignment",
+          "outcome",
+          "stage",
+          "stage_label",
+          "delivered",
+          "stalled",
+          "worker_step_cursor",
+          "latest_report",
+          "pending_draft_count",
+          "drafts",
+          "created_at",
+          "updated_at",
+          "goal",
+          "context_text",
+          "ended_reason",
+          "ended_at",
+          "last_step_at",
+          "worker_trace",
+          "reports",
+          "draft_details"
+        ],
+        "title": "WikiTicketDetail"
+      },
+      "WikiTicketList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WikiTicketSummary"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "pool": {
+            "$ref": "#/components/schemas/WorkerPoolStatus"
+          },
+          "sites": {
+            "items": {
+              "$ref": "#/components/schemas/WikiSiteStatus"
+            },
+            "type": "array",
+            "title": "Sites"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "pool",
+          "sites"
+        ],
+        "title": "WikiTicketList"
+      },
+      "WikiTicketSummary": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "scope_id": {
+            "type": "string",
+            "title": "Scope Id"
+          },
+          "adapter": {
+            "type": "string",
+            "title": "Adapter"
+          },
+          "requester_id": {
+            "type": "string",
+            "title": "Requester Id"
+          },
+          "requester_name": {
+            "type": "string",
+            "title": "Requester Name"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "site": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site"
+          },
+          "priority": {
+            "type": "string",
+            "title": "Priority"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "assignment": {
+            "type": "string",
+            "title": "Assignment"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "stage": {
+            "type": "string",
+            "title": "Stage"
+          },
+          "stage_label": {
+            "type": "string",
+            "title": "Stage Label"
+          },
+          "delivered": {
+            "type": "boolean",
+            "title": "Delivered"
+          },
+          "stalled": {
+            "type": "boolean",
+            "title": "Stalled"
+          },
+          "worker_step_cursor": {
+            "type": "integer",
+            "title": "Worker Step Cursor"
+          },
+          "latest_report": {
+            "type": "string",
+            "title": "Latest Report"
+          },
+          "pending_draft_count": {
+            "type": "integer",
+            "title": "Pending Draft Count"
+          },
+          "drafts": {
+            "items": {
+              "$ref": "#/components/schemas/TicketDraftSummary"
+            },
+            "type": "array",
+            "title": "Drafts"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "revision",
+          "scope_id",
+          "adapter",
+          "requester_id",
+          "requester_name",
+          "title",
+          "site",
+          "priority",
+          "status",
+          "assignment",
+          "outcome",
+          "stage",
+          "stage_label",
+          "delivered",
+          "stalled",
+          "worker_step_cursor",
+          "latest_report",
+          "pending_draft_count",
+          "drafts",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "WikiTicketSummary"
+      },
+      "WikiWorkspaceIn": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Label",
+            "default": ""
+          },
+          "platform": {
+            "type": "string",
+            "maxLength": 32,
+            "title": "Platform",
+            "default": "qq"
+          },
+          "default_site": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Site"
+          },
+          "wiki_enabled": {
+            "type": "boolean",
+            "title": "Wiki Enabled",
+            "default": true
+          },
+          "allow_sandbox": {
+            "type": "boolean",
+            "title": "Allow Sandbox",
+            "default": true
+          },
+          "allow_direct_write": {
+            "type": "boolean",
+            "title": "Allow Direct Write",
+            "default": true
+          },
+          "allow_proactive_notify": {
+            "type": "boolean",
+            "title": "Allow Proactive Notify",
+            "default": false
+          },
+          "extra_instructions": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Extra Instructions",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "WikiWorkspaceIn"
+      },
+      "WikiWorkspaceOut": {
+        "properties": {
+          "scope_id": {
+            "type": "string",
+            "title": "Scope Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "platform": {
+            "type": "string",
+            "title": "Platform"
+          },
+          "default_site": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Site"
+          },
+          "wiki_enabled": {
+            "type": "boolean",
+            "title": "Wiki Enabled"
+          },
+          "allow_sandbox": {
+            "type": "boolean",
+            "title": "Allow Sandbox"
+          },
+          "allow_direct_write": {
+            "type": "boolean",
+            "title": "Allow Direct Write"
+          },
+          "allow_proactive_notify": {
+            "type": "boolean",
+            "title": "Allow Proactive Notify"
+          },
+          "extra_instructions": {
+            "type": "string",
+            "title": "Extra Instructions"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scope_id",
+          "label",
+          "platform",
+          "default_site",
+          "wiki_enabled",
+          "allow_sandbox",
+          "allow_direct_write",
+          "allow_proactive_notify",
+          "extra_instructions",
+          "updated_at"
+        ],
+        "title": "WikiWorkspaceOut"
+      },
+      "WorkerPoolStatus": {
+        "properties": {
+          "max_workers": {
+            "type": "integer",
+            "title": "Max Workers"
+          },
+          "active": {
+            "type": "integer",
+            "title": "Active"
+          },
+          "queued": {
+            "type": "integer",
+            "title": "Queued"
+          }
+        },
+        "type": "object",
+        "required": [
+          "max_workers",
+          "active",
+          "queued"
+        ],
+        "title": "WorkerPoolStatus"
       }
     }
   }
