@@ -53,8 +53,17 @@ driver.register_adapter(FeishuAdapter)
 driver.register_adapter(DiscordAdapter)
 driver.register_adapter(GitHubAdapter)
 
+# 先加载 providers；它们可能通过 require() 提前拉起部分第三方插件（如 apscheduler），
+# 下面排掉已加载项，避免 PluginManager 报重复插件
 nonebot.load_plugins("src/providers")
-nonebot.load_all_plugins(set(config.plugins), {"src/plugins"}.union(config.plugin_dirs))
+loaded = {
+    name
+    for plugin in nonebot.get_loaded_plugins()
+    for name in (plugin.id_, plugin.name, plugin.module_name)
+}
+nonebot.load_all_plugins(
+    set(config.plugins) - loaded, {"src/plugins"}.union(config.plugin_dirs)
+)
 
 if __name__ == "__main__":
     nonebot.run(app="__mp_main__:app")
