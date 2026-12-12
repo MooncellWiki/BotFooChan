@@ -20,7 +20,12 @@ from typing import Any
 
 from nonebot import get_driver, logger, require
 from nonebot_plugin_orm import get_session
-from pydantic_ai.exceptions import RunCancelled, UsageLimitExceeded
+from pydantic_ai.exceptions import (
+    ModelHTTPError,
+    ModelRequestRejectedError,
+    RunCancelled,
+    UsageLimitExceeded,
+)
 from pydantic_ai.messages import (
     ModelMessage,
     ModelMessagesTypeAdapter,
@@ -114,6 +119,13 @@ def _extract_step_trace(node: Any) -> list[dict[str, Any]]:
                 }
             )
     return entries
+
+
+def _is_unsupported_temperature_error(exc: BaseException) -> bool:
+    if not isinstance(exc, ModelRequestRejectedError | ModelHTTPError):
+        return False
+    msg = str(exc).lower()
+    return "temperature" in msg and ("unsupported" in msg or "not supported" in msg)
 
 
 class Dispatcher:
@@ -461,38 +473,61 @@ class Dispatcher:
             final_output_text = ""
 
             try:
-                async with worker_agent.iter(
-                    prompt,
-                    message_history=history,
-                    usage_limits=UsageLimits(
-                        request_limit=runtime_config.worker_request_limit
-                    ),
-                ) as run:
-                    if active is not None:
-                        active.run = run
-                        while active.pending_tells:
-                            run.enqueue(active.pending_tells.pop(0), priority="asap")
+                for attempt in range(2):
+                    include_temp = attempt == 0
+                    try:
+                        async with worker_agent.iter(
+                            prompt,
+                            message_history=history,
+                            model_settings=runtime_config.worker_model_settings(
+                                include_temperature=include_temp
+                            ),
+                            usage_limits=UsageLimits(
+                                request_limit=runtime_config.worker_request_limit
+                            ),
+                        ) as run:
+                            if active is not None:
+                                active.run = run
+                                while active.pending_tells:
+                                    run.enqueue(
+                                        active.pending_tells.pop(0), priority="asap"
+                                    )
 
-                    async for node in run:
-                        step_cursor += 1
-                        step_entries = _extract_step_trace(node)
-                        if step_entries:
-                            trace = (trace + step_entries)[-30:]
-                        async with get_session() as session:
-                            db_t = await session.get(AgentTicket, ticket_id)
-                            if db_t is not None:
-                                db_t.worker_step_cursor = step_cursor
-                                db_t.last_step_at = datetime.now(UTC)
-                                db_t.stalled = False
+                            async for node in run:
+                                step_cursor += 1
+                                step_entries = _extract_step_trace(node)
                                 if step_entries:
-                                    db_t.worker_trace = trace
-                                await session.commit()
-                        if step_entries:
-                            self.events.publish("step", ticket_id)
+                                    trace = (trace + step_entries)[-30:]
+                                async with get_session() as session:
+                                    db_t = await session.get(AgentTicket, ticket_id)
+                                    if db_t is not None:
+                                        db_t.worker_step_cursor = step_cursor
+                                        db_t.last_step_at = datetime.now(UTC)
+                                        db_t.stalled = False
+                                        if step_entries:
+                                            db_t.worker_trace = trace
+                                        await session.commit()
+                                if step_entries:
+                                    self.events.publish("step", ticket_id)
 
-                    final_messages_json = run.all_messages_json().decode("utf-8")
-                    if run.result is not None:
-                        final_output_text = str(run.result.output or "").strip()
+                            final_messages_json = run.all_messages_json().decode(
+                                "utf-8"
+                            )
+                            if run.result is not None:
+                                final_output_text = str(run.result.output or "").strip()
+                        break
+                    except (ModelRequestRejectedError, ModelHTTPError) as e:
+                        if (
+                            attempt == 0
+                            and runtime_config.worker_temperature is not None
+                            and _is_unsupported_temperature_error(e)
+                        ):
+                            logger.warning(
+                                f"工单 #{ticket_id} 模型不支持 temperature 参数，"
+                                "自动去掉 temperature 重试"
+                            )
+                            continue
+                        raise
 
             except RunCancelled as exc:
                 saved = ModelMessagesTypeAdapter.dump_json(exc.all_messages()).decode(

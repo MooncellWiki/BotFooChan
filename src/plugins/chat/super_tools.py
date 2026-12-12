@@ -427,6 +427,16 @@ def register(agent: Agent[Any, Any], ctx: SuperToolContext) -> None:
     # ---------- 3. 轻量 Wiki / FGO / Torappu / 合并工具（即时问答） ----------
 
     @agent.tool_plain
+    async def mw_whoami(site: str | None = None) -> str:
+        """检查机器人在 Mooncell 或 PRTS 的 MediaWiki 登录状态、用户名与用户页。"""
+        chosen = site or ctx.default_site or "mooncell"
+        try:
+            s = resolve_site_key(chosen)
+        except KeyError as e:
+            raise ModelRetry(str(e)) from e
+        return _dump(await get_client(s).whoami())
+
+    @agent.tool_plain
     async def mw_quick_search(query: str, site: str | None = None) -> str:
         """在 Mooncell / PRTS 快速搜索页面标题与链接（重活请派单给 Worker）。"""
         chosen = site or ctx.default_site or "mooncell"

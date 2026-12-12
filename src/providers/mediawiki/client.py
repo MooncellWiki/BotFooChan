@@ -55,6 +55,7 @@ class MediaWikiClient:
         self._auth_lock = asyncio.Lock()
         self._write_lock = asyncio.Lock()
         self._logged_in = False
+        self._bot_username: str | None = None
         self._csrf_token: str | None = None
         self._last_edit_monotonic = 0.0
 
@@ -125,10 +126,56 @@ class MediaWikiClient:
                 reason = str(login.get("reason") or login.get("result") or "unknown")
                 raise MediaWikiError(self.site_key, "login_failed", reason)
             self._logged_in = True
+            self._bot_username = str(login.get("lgusername", "")) or None
             self._csrf_token = None
             logger.info(
-                f"MediaWiki [{self.site_key}] 登录成功：{login.get('lgusername', '')}"
+                f"MediaWiki [{self.site_key}] 登录成功：{self._bot_username or ''}"
             )
+
+    async def _maybe_login(self) -> None:
+        """若配置了凭据且尚未登录，在只读查询前先登录以获得机器人身份与限额。"""
+        if not self.config.has_credentials or self._logged_in:
+            return
+        try:
+            await self._ensure_logged_in()
+        except Exception as e:
+            logger.warning(
+                f"MediaWiki [{self.site_key}] 自动登录失败，降级为匿名只读：{e}"
+            )
+
+    async def whoami(self) -> dict[str, Any]:
+        """检查并验证本客户端在目标 Wiki 的登录状态与用户名（绝不返回凭据）。"""
+        login_error: str | None = None
+        if self.config.has_credentials:
+            try:
+                await self._ensure_logged_in()
+            except MediaWikiError as e:
+                login_error = str(e)
+        data = await self._request(
+            "GET",
+            {"action": "query", "meta": "userinfo", "uiprop": "groups"},
+        )
+        ui = data.get("query", {}).get("userinfo", {})
+        user_id = int(ui.get("id", 0))
+        is_anon = bool(ui.get("anon", False)) or user_id == 0
+        username = "" if is_anon else str(ui.get("name", ""))
+        if not is_anon and username:
+            self._logged_in = True
+            self._bot_username = username
+        return {
+            "site": self.site_key,
+            "site_name": self.config.name,
+            "has_credentials": self.config.has_credentials,
+            "logged_in": not is_anon,
+            "user_id": user_id,
+            "username": username,
+            "user_page": f"User:{username}" if username else "",
+            "groups": list(ui.get("groups", [])),
+            "sandbox_prefix": self.config.sandbox_prefix,
+            "editable_namespaces": list(self.config.editable_namespaces),
+            "protected_namespaces": list(self.config.protected_namespaces),
+            **({"login_error": login_error} if login_error else {}),
+        }
 
     async def _get_csrf_token(self, *, refresh: bool = False) -> str:
         await self._ensure_logged_in(force=refresh)
@@ -166,6 +213,7 @@ class MediaWikiClient:
         namespace: int | None = None,
         limit: int = 10,
     ) -> list[SearchHit]:
+        await self._maybe_login()
         params: dict[str, Any] = {
             "action": "query",
             "list": "search",
@@ -188,6 +236,7 @@ class MediaWikiClient:
         ]
 
     async def get_page(self, title: str) -> PageContent:
+        await self._maybe_login()
         data = await self._request(
             "GET",
             {
@@ -247,6 +296,7 @@ class MediaWikiClient:
     async def get_revisions(
         self, title: str, *, limit: int = 10
     ) -> list[RevisionEntry]:
+        await self._maybe_login()
         data = await self._request(
             "GET",
             {
@@ -281,6 +331,7 @@ class MediaWikiClient:
         namespace: int | None = None,
         limit: int = 30,
     ) -> list[str]:
+        await self._maybe_login()
         capped = str(max(1, min(limit, 50)))
         if transclusions_only:
             params: dict[str, Any] = {
@@ -311,6 +362,7 @@ class MediaWikiClient:
         limit: int = 20,
         namespace: int | None = None,
     ) -> list[RecentChangeEntry]:
+        await self._maybe_login()
         params: dict[str, Any] = {
             "action": "query",
             "list": "recentchanges",
@@ -340,6 +392,7 @@ class MediaWikiClient:
         ]
 
     async def category_members(self, category: str, *, limit: int = 50) -> list[str]:
+        await self._maybe_login()
         cmtitle = (
             category
             if category.startswith(("Category:", "分类:"))
@@ -363,6 +416,7 @@ class MediaWikiClient:
 
     async def parse_wikitext(self, title: str, text: str) -> ParseCheckResult:
         """调用 ``action=parse`` 校验 Wikitext（不落盘），检测 Lua 报错与红链。"""
+        await self._maybe_login()
         data = await self._request(
             "POST",
             {},

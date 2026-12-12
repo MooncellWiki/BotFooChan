@@ -32,7 +32,8 @@ WORKER_WORK_RULES = """\
 1. 只做票据明确要求的那件事。不要顺手格式化无关段落、不要重排原有模板参数\
 顺序、不要修改未涉及的条目。
 2. 动笔改页面前，必须先用 mw_get_page 读取目标页最新源码，并优先查参考同类页面\
-或 Template 文档确认模板参数名与写法。
+或 Template 文档确认模板参数名与写法。需要确认机器人自身登录态、Wiki 用户名、\
+用户页或沙盒前缀时，必须调用 mw_whoami（不要用 read_webpage 请求 api.php）。
 3. 涉及数值、技能倍率、突破/专精材料、活动配置时，优先用游戏解包工具（PRTS 用 \
 torappu_*，Mooncell 用 fgo_*）核对，不要凭记忆编造。
 4. 先看下面的【站点编辑规范索引】，凡命中触发条件的规则，用 wiki_read_rule \
@@ -93,7 +94,6 @@ def build_worker_agent(
     agent = create_agent(
         endpoint,
         instructions="\n\n".join(parts),
-        settings=runtime_config.worker_model_settings(),
         retries=2,
         web_search=runtime_config.worker_web_search,
         task=f"wiki_worker#{ticket_id}",
@@ -109,6 +109,12 @@ def build_worker_agent(
             raise ModelRetry(str(e)) from e
 
     # ---------- 1. MediaWiki 只读与校验工具 ----------
+
+    @agent.tool_plain
+    async def mw_whoami(site: str | None = None) -> str:
+        """查看机器人在 Mooncell 或 PRTS 的登录状态、Wiki 用户名、用户页与沙盒前缀。"""
+        s = _site(site)
+        return _dump(await get_client(s).whoami())
 
     @agent.tool_plain
     async def mw_search(

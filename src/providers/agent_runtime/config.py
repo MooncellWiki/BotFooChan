@@ -21,8 +21,8 @@ class ScopedConfig(BaseModel):
     """Worker 单次模型请求超时（秒）"""
     worker_max_tokens: int | None = Field(default=16384, gt=1)
     """Worker 单次输出的最大 token 数"""
-    worker_temperature: float | None = Field(default=0.2, ge=0, le=2)
-    """Worker 采样温度（Wiki 编辑建议偏低以提高准确性）"""
+    worker_temperature: float | None = Field(default=None, ge=0, le=2)
+    """Worker 采样温度；留空不传（推理模型如 gpt-6.3 / o 系列不支持该参数）"""
     worker_request_limit: int = Field(default=25, ge=3, le=100)
     """单张工单单轮最多执行的模型步数（替代墙钟强杀）"""
     max_workers: int = Field(default=3, ge=1, le=16)
@@ -42,9 +42,11 @@ class ScopedConfig(BaseModel):
     )
     """追加在内置 Wiki Worker 干活准则之后的自定义规则"""
 
-    def worker_model_settings(self) -> ModelSettings:
+    def worker_model_settings(
+        self, *, include_temperature: bool = True
+    ) -> ModelSettings:
         settings = ModelSettings(timeout=self.worker_timeout)
-        if self.worker_temperature is not None:
+        if include_temperature and self.worker_temperature is not None:
             settings["temperature"] = self.worker_temperature
         if self.worker_max_tokens is not None:
             settings["max_tokens"] = self.worker_max_tokens
