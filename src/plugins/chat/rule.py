@@ -93,7 +93,10 @@ def is_ignored(user_id: str) -> bool:
 
 def is_ignored_event(bot: Bot, event: Event) -> bool:
     """发送者是否应该被忽略（自身账号、黑名单或群里其它机器人）。"""
-    user_id = event.get_user_id()
+    try:
+        user_id = event.get_user_id()
+    except ValueError:
+        return False
     if is_ignored(user_id):
         return True
     # 超管不受昵称含 [bot] 的启发式拦截（平台明确标注 author.bot 仍拦截）
@@ -102,6 +105,9 @@ def is_ignored_event(bot: Bot, event: Event) -> bool:
 
 
 async def _not_ignored_sender(bot: Bot, event: Event) -> bool:
+    # on_alconna 注册时 type=""，before_rules 会收到 ReadyEvent 等非消息事件
+    if event.get_type() != "message":
+        return False
     return not is_ignored_event(bot, event)
 
 

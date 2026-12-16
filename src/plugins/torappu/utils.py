@@ -12,6 +12,8 @@ from src.providers.platform.mentions import is_bot_sender
 
 
 async def _not_bot(event: Event) -> bool:
+    if event.get_type() != "message":
+        return False
     return not is_bot_sender(event)
 
 
