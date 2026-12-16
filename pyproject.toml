@@ -44,7 +44,7 @@ dependencies = [
   "nonebot-plugin-status >=0.9.0, <1.0.0",
   "humanize >=4.0.0, <5.0.0",
   "psutil >=6.1.0, <8.0.0",
-  "cryptography >=44.0.0, <50.0.0",
+  "cryptography >=50.0.0, <52.0.0",
   "unidiff >=0.7.0, <2.0.0",
   "mdit-py-emoji >=0.1.1, <1.0.0",
   "linkify-it-py >=2.0.0, <3.0.0",
@@ -52,8 +52,13 @@ dependencies = [
 
 [tool.uv]
 # mdit-py-emoji 0.1.1 声明了 markdown-it-py <4，但它只用到 common.utils 里那几个
-# 辅助函数，4.x 仍然保留着；不放开的话会和上面的 markdown-it-py >=4.2 冲突
-override-dependencies = ["markdown-it-py >=4.2.0, <5.0.0"]
+# 辅助函数，4.x 仍然保留着；不放开的话会和上面的 markdown-it-py >=4.2 冲突。
+# nonebot-adapter-qq 1.7.4 声明了 cryptography <49，但它只用到 Ed25519PrivateKey 和
+# InvalidSignature；放开到 >=50 以修复 cryptography 48.x 的高危安全漏洞
+override-dependencies = [
+  "markdown-it-py >=4.2.0, <5.0.0",
+  "cryptography >=50.0.0, <52.0.0",
+]
 
 [tool.uv.sources]
 # uniseg 的飞书、Discord 适配有不少问题：飞书引用的内容是原始 JSON、引用里的图取不到、
