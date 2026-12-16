@@ -1,4 +1,5 @@
 import json
+from typing import Literal
 
 from nonebot import get_driver, get_plugin_config, logger
 import nonebot_plugin_localstore as store
@@ -39,8 +40,14 @@ class ScopedConfig(BaseModel):
     blacklist: set[str] = Field(default_factory=set)
     """不接话的账号 id：群里其它机器人写在这里，免得两边你一句我一句聊起来。
 
-    本进程自己连着的账号会自动忽略，不用往这里写。
+    本进程自己连着的账号、带平台 bot 标记的账号会自动忽略，不用往这里写。
     """
+    wake_by_nickname: bool = True
+    """允许在群聊中用昵称/唤醒词唤醒对话（无需 @）"""
+    wake_words: list[str] = Field(default_factory=list)
+    """自定义唤醒词（不区分大小写）；留空时默认使用自称（name）和全局 NICKNAME"""
+    wake_match_mode: Literal["anywhere", "prefix"] = "anywhere"
+    """唤醒词匹配方式：anywhere 正文任意位置出现（非叫自己时静默）；prefix 仅限句首"""
 
     @field_validator("name", "prompt", mode="before")
     @classmethod
@@ -56,6 +63,25 @@ class ScopedConfig(BaseModel):
         # QQ 号写成数字也收，统一按字符串比对
         if isinstance(value, list | set | tuple):
             return {str(item) for item in value}
+        return value
+
+    @field_validator("wake_words", mode="before")
+    @classmethod
+    def _as_word_list(cls, value: object) -> object:
+        if value is None or value == "":
+            return []
+        if isinstance(value, str):
+            return [s.strip() for s in value.replace("，", ",").split(",") if s.strip()]
+        if isinstance(value, list | set | tuple):
+            seen: set[str] = set()
+            words: list[str] = []
+            for item in value:
+                word = str(item).strip()
+                key = word.casefold()
+                if word and key not in seen:
+                    seen.add(key)
+                    words.append(word)
+            return words
         return value
 
     def model_settings(self) -> ModelSettings:
@@ -97,7 +123,7 @@ chat_config = register(
     "chat",
     ScopedConfig,
     title="群聊对话",
-    description="被 @ 或被回复时接话",
+    description="被 @、被回复或命中唤醒词时接话",
     env=_env_config,
 )
 
@@ -123,3 +149,25 @@ def self_name() -> str:
     if chat_config.name:
         return chat_config.name
     return next(iter(sorted(get_driver().config.nickname)), "我")
+
+
+def wake_words() -> list[str]:
+    """当前生效的唤醒词列表（按长度降序，优先匹配更具体的称呼）。
+
+    配置了 ``chat.wake_words`` 时以它为准；留空则合并自称（``chat.name``）与
+    全局 ``NICKNAME``。
+    """
+    raw = (
+        chat_config.wake_words
+        if chat_config.wake_words
+        else [chat_config.name, *sorted(get_driver().config.nickname)]
+    )
+    seen: set[str] = set()
+    words: list[str] = []
+    for item in raw:
+        word = item.strip()
+        key = word.casefold()
+        if word and key not in seen:
+            seen.add(key)
+            words.append(word)
+    return sorted(words, key=len, reverse=True)

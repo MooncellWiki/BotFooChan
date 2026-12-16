@@ -6,14 +6,13 @@
 - ``approve_wiki_draft`` / ``reject_wiki_draft`` 走确定性执行层
   ``permissions.commit_draft``，由 Python 代码强制校验超管或本群
   ``WikiApprover`` 权限，并使用落盘草稿与 ``baserevid`` 乐观锁；
-- 整合原 ``fgo_server_status``、``nbnhhsh``、``torappu`` 查询与超管重跑能力。
+- 整合原 ``fgo_server_status``、``nbnhhsh`` 查询能力。
 """
 
 from dataclasses import dataclass
 import json
 from typing import Any
 
-from nonebot import logger
 from pydantic_ai import Agent, ModelRetry
 
 from src.providers.agent_runtime import (
@@ -23,7 +22,7 @@ from src.providers.agent_runtime import (
     rules,
     stage,
 )
-from src.providers.gamedata import fgo_data, fgo_status, torappu
+from src.providers.gamedata import fgo_data, fgo_status
 from src.providers.mediawiki import (
     EditConflictError,
     MediaWikiError,
@@ -424,7 +423,7 @@ def register(agent: Agent[Any, Any], ctx: SuperToolContext) -> None:
             f"请等待超管在后台确认或发 `/wiki 授权 {ctx.user_id}` 激活。"
         )
 
-    # ---------- 3. 轻量 Wiki / FGO / Torappu / 合并工具（即时问答） ----------
+    # ---------- 3. 轻量 Wiki / FGO / 合并工具（即时问答） ----------
 
     @agent.tool_plain
     async def mw_whoami(site: str | None = None) -> str:
@@ -472,122 +471,6 @@ def register(agent: Agent[Any, Any], ctx: SuperToolContext) -> None:
             return await nbnhhsh.guess_abbr(text)
         except Exception as e:
             return f"查询缩写失败：{e}"
-
-    @agent.tool_plain
-    async def torappu_query(
-        action: str,
-        keyword: str = "",
-        version: str | None = None,
-    ) -> str:
-        """查询 PRTS Torappu 明日方舟解包资源站数据（原 /torappu* 与 /材料需求 功能）。
-
-        Args:
-            action: 可选 ``health``（服务状态）、``versions``（版本列表）、
-                ``version_detail``（版本详情）、``search``（搜资源清单）、
-                ``detail``（查资源所属 bundle）、``dir``（浏览清单目录）、
-                ``files``（搜解包文件或以 / 结尾列目录）、
-                ``bundle``（查 bundle 记录）、``item_demand``（查材料需求统计）。
-            keyword: 关键词、资源路径、目录路径、bundle 名/ID 或材料名。
-            version: 可选版本 ID 或 res 版本号，缺省用最新版。
-        """
-        act = action.strip().lower()
-        try:
-            match act:
-                case "health":
-                    return _dump(await torappu.get_health())
-                case "versions":
-                    versions = await torappu.list_versions()
-                    return _dump(versions[-10:])
-                case "version_detail":
-                    ver = await torappu.resolve_version(version or keyword or None)
-                    return _dump(await torappu.get_version_detail(int(ver["id"])))
-                case "search":
-                    ver = await torappu.resolve_version(version)
-                    rows = await torappu.search_manifest(int(ver["id"]), keyword)
-                    return _dump({"version": ver["resVersion"], "items": rows[:25]})
-                case "detail":
-                    ver = await torappu.resolve_version(version)
-                    return _dump(
-                        await torappu.get_manifest_detail(int(ver["id"]), keyword)
-                    )
-                case "dir":
-                    ver = await torappu.resolve_version(version)
-                    return _dump(
-                        await torappu.list_manifest_children(
-                            int(ver["id"]), keyword or None
-                        )
-                    )
-                case "files":
-                    if keyword.endswith("/"):
-                        return _dump(await torappu.list_files(keyword))
-                    return _dump((await torappu.search_files(keyword))[:30])
-                case "bundle":
-                    if keyword.isdigit():
-                        return _dump(await torappu.get_bundle(int(keyword)))
-                    vid = (
-                        int((await torappu.resolve_version(version))["id"])
-                        if version
-                        else None
-                    )
-                    return _dump(
-                        (
-                            await torappu.filter_bundles(
-                                path=keyword or None, version_id=vid
-                            )
-                        )[:25]
-                    )
-                case "item_demand":
-                    return _dump(await torappu.get_item_demand(keyword))
-                case _:
-                    raise ModelRetry(
-                        "action 必须是 health / versions / version_detail / search / "
-                        "detail / dir / files / bundle / item_demand 之一"
-                    )
-        except Exception as e:
-            return f"Torappu 查询失败：{e}"
-
-    @agent.tool_plain
-    async def torappu_relaunch(
-        version: str | None = None,
-        prev_version: str | None = None,
-        include: str | None = None,
-        exclude: str | None = None,
-    ) -> str:
-        """发起 Torappu 资源解包容器重跑（仅限 Bot 全局超管，代码层硬鉴权）。"""
-        if not permissions.is_superuser(ctx.user_id):
-            return "权限不足：发起 Torappu 重跑仅限超级用户操作。"
-        if not torappu.torappu_config.torappu_auth_token:
-            return "未配置 TORAPPU_AUTH_TOKEN，无法发起重跑。"
-        versions = await torappu.list_versions()
-        if len(versions) < 2:
-            return "Torappu 版本数量不足，无法确定对比基线版本。"
-        target_idx = (
-            torappu.find_version(versions, version) if version else len(versions) - 1
-        )
-        if target_idx is None:
-            return f"未找到目标版本：{version}"
-        prev_idx = (
-            torappu.find_version(versions, prev_version)
-            if prev_version
-            else target_idx - 1
-        )
-        if prev_idx is None or prev_idx < 0:
-            return f"未找到上一版本：{prev_version}"
-        target = versions[target_idx]
-        prev = versions[prev_idx]
-        res = await torappu.launch_container(
-            target["clientVersion"],
-            target["resVersion"],
-            prev["clientVersion"],
-            prev["resVersion"],
-            include or None,
-            exclude or None,
-        )
-        logger.info(
-            f"超管 {ctx.user_id} 通过 chat 发起 Torappu 重跑："
-            f"{prev['resVersion']} -> {target['resVersion']}"
-        )
-        return _dump(res)
 
     @agent.tool_plain
     async def fgo_quick_search(

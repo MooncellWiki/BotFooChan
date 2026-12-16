@@ -7,18 +7,27 @@ from typing import Any
 
 import httpx
 from nonebot import get_plugin_config
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from src.providers.settings import register
+
+DEFAULT_API_ENDPOINT = "https://lab.magiconch.com"
 
 
 class NbnhhshConfig(BaseModel):
     model_config = ConfigDict(use_attribute_docstrings=True)
 
-    nbnhhsh_api_endpoint: str = "https://lab.magiconch.com"
+    nbnhhsh_api_endpoint: str = DEFAULT_API_ENDPOINT
     """接口地址"""
     nbnhhsh_split_char: str = "，"
     """多个释义之间的分隔符"""
+
+    @field_validator("nbnhhsh_api_endpoint", mode="before")
+    @classmethod
+    def _default_endpoint(cls, value: object) -> object:
+        if value is None or value == "":
+            return DEFAULT_API_ENDPOINT
+        return value
 
 
 nbnhhsh_config = register(

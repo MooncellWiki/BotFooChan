@@ -132,7 +132,7 @@ class HistoryWindow:
             record
             for record in recorder.records(self.scope)
             if record.seq < self.before
-            and not (self.exclude_id and record.message_id == self.exclude_id)
+            and not (self.exclude_id and record.matches_id(self.exclude_id))
         ]
 
     def _see(self, records: list[Record]) -> list[Record]:

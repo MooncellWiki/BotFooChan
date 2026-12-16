@@ -41,6 +41,7 @@ from sqlalchemy import select
 require("nonebot_plugin_apscheduler")
 from nonebot_plugin_apscheduler import scheduler
 
+from src.providers.chat_history import recorder
 from src.providers.llm.chat import render_chat
 from src.providers.llm.transcript import AnswerSection
 from src.providers.mediawiki import get_site_config
@@ -749,6 +750,15 @@ class Dispatcher:
                 ref_id=receipt.ref_id,
                 end_if_readonly=(bundle.stage == "ready_to_deliver"),
             )
+            if text_message:
+                recorder.record_self(
+                    t.scope_id,
+                    "Wiki 助手",
+                    text_message,
+                    t.bot_id,
+                    message_id=receipt.ref_id,
+                    ref_id=receipt.ref_id,
+                )
             self.events.publish("delivered", t.id)
             return True
         finally:

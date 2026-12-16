@@ -2,7 +2,7 @@
 
 吸收 Super-110 的双层架构，结合 BotFooChan 的多群/多平台场景演进：
 - **Super（常驻调度层，按群/会话隔离）**：即时接话、自然聊天（整合 FGO 服务器状态、
-  缩写查询、吃什么建议、Torappu 轻查询、群友记忆）、接收管理员审批并执行确定性写入；
+  缩写查询、吃什么建议、群友记忆）、接收管理员审批并执行确定性写入；
 - **Worker（隔离执行层）**：复杂 Wiki 查证、解包核对、词条/模板起草走
   ``dispatch_wiki_task`` 丢给后台 WorkerPool 异步运行，群里新插话只取消当前
   Super 回合，**绝不打断运行中的 Worker**；
@@ -13,6 +13,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal
 
 from nonebot import logger
 from nonebot.adapters import Bot, Event
@@ -23,7 +24,6 @@ from nonebot_plugin_alconna.uniseg import (
     UniMessage,
     get_message_id,
     message_reaction,
-    reply_fetch,
 )
 from pydantic_ai.exceptions import RunCancelled
 from pydantic_ai.messages import ModelMessage, UserContent
@@ -48,6 +48,7 @@ from src.providers.chat_history import (
     scope_id,
     segment_text,
     sender_name,
+    sent_refs,
 )
 from src.providers.llm import (
     ModelEndpoint,
@@ -56,6 +57,7 @@ from src.providers.llm import (
 )
 from src.providers.llm.media import as_model_inputs
 from src.providers.llm.transcript import ToolSection, build_sections
+from src.providers.platform.mentions import extract_reply_info, is_same_bot_author
 from src.providers.user_memory import get_memories
 
 from . import memory_tools, super_tools
@@ -66,9 +68,12 @@ from .threads import threads
 
 FAILED_REPLY = "脑子卡了一下，等会儿再问我一次吧"
 SELF_LABEL = "（你自己）"
+SILENT_SENTINEL = "[SILENT]"
 
 # 每个会话当前正在生成的 Super 回合：群友插话时可立即让位，不影响后台 Worker
-_active_super_runs: dict[str, AgentRun[None, str]] = {}
+_active_super_runs: dict[
+    str, tuple[AgentRun[None, str], Literal["direct", "nickname"]]
+] = {}
 
 INSTRUCTIONS = """\
 你是群里的智能协作伙伴，大家叫你{name}，同时担任 Mooncell (fgo.wiki) 与 PRTS \
@@ -82,8 +87,7 @@ Wiki (prts.wiki) 的上级调度助手（SuperAgent）。你手上有一群隔�
 - 闲聊、接梗、问今天吃/喝什么（结合对方记忆画像和当下时间给出 1~4 样自然具体的建议）、\
 查缩写（lookup_abbr）、查 FGO 维护状态（query_fgo_server_status）、简单问题：\
 像群友一样说话，短、自然、口语化中文，不要有「有什么可以帮您」这类客服腔
-- 有人问 Torappu 明日方舟解包状态/版本/文件/材料需求，或快速查 FGO/Wiki 词条：\
-可直接调用 torappu_query / fgo_quick_search / mw_quick_search 即时回答
+- 有人快速查 FGO/Wiki 词条：可直接调用 fgo_quick_search / mw_quick_search 即时回答
 - 有人要「核对词条与解包差异 / 查模板引用巡检 / 起草或修改 Mooncell 或 PRTS 页面 / \
 根据公告链接整理词条」这类多步重活：不要自己硬写整篇长 Wikitext，\
 立刻用 dispatch_wiki_task 建单派给后台 Wiki Worker，然后简短告知群友工单号与已交办内容
@@ -142,20 +146,38 @@ def _format_memories(participants: dict[str, str], memories: dict[str, str]) -> 
     )
 
 
-def _receipt_id(receipt: Receipt) -> str:
-    """从发送回执里取出消息 id，好让下一轮认出「被回复的是机器人这条」。"""
+def _receipt_ids(receipt: Receipt) -> list[str]:
+    """从发送回执里取出所有可用的消息 id / ref_idx（官方 QQ 优先 ref_idx）。"""
+    ids: list[str] = []
     for raw in getattr(receipt, "msg_ids", None) or []:
         if isinstance(raw, dict):
             if isinstance(data := raw.get("data"), dict):
                 raw = data
             for key in ("message_id", "id", "msg_id"):
                 if (value := raw.get(key)) is not None:
-                    return str(value)
-        elif ref_idx := getattr(getattr(raw, "ext_info", None), "ref_idx", None):
-            return str(ref_idx)
+                    val = str(value)
+                    if val and val not in ids:
+                        ids.append(val)
+                    break
         elif raw is not None:
-            return str(getattr(raw, "id", None) or raw)
-    return ""
+            if ref_idx := getattr(getattr(raw, "ext_info", None), "ref_idx", None):
+                val = str(ref_idx)
+                if val and val not in ids:
+                    ids.append(val)
+            if msg_id := getattr(raw, "id", None):
+                val = str(msg_id)
+                if val and val not in ids:
+                    ids.append(val)
+            elif not ids:
+                val = str(raw)
+                if val:
+                    ids.append(val)
+    return ids
+
+
+def _is_silent_output(text: str) -> bool:
+    cleaned = text.strip().strip("\"'`「」『』").rstrip(".。!！").strip()
+    return cleaned.upper() == SILENT_SENTINEL
 
 
 def _context(
@@ -169,6 +191,9 @@ def _context(
     open_tickets_summary: str,
     pending_delivery_hint: str,
     referenced_ticket_hint: str,
+    trigger_kind: Literal["direct", "nickname"] = "direct",
+    wake_word: str = "",
+    extra_hint: str = "",
 ) -> str:
     """本轮动态 instructions：时间、工作区、活跃工单、聊天记录与档案。"""
     now = datetime.now(TZ)
@@ -185,6 +210,8 @@ def _context(
         lines.extend(["", pending_delivery_hint])
     if referenced_ticket_hint:
         lines.extend(["", referenced_ticket_hint])
+    if extra_hint:
+        lines.extend(["", extra_hint])
     lines.extend(
         [
             "",
@@ -199,6 +226,17 @@ def _context(
     )
     if continuing:
         lines.append("他是回复着你之前的回答说的，接着那段对话往下聊。")
+    if trigger_kind == "nickname":
+        word_note = f"「{wake_word}」" if wake_word else "你的昵称"
+        lines.append(
+            f"注意：这条消息没有 @ 你也没有回复你，只是正文里出现了唤醒词{word_note}。"
+            "先结合上下文判断对方是不是真的在叫你、问你问题或托你办事：\n"
+            "- 如果只是群友之间正常聊天顺口提到同名事物（例如 FGO 里的金芙芙/银芙芙、"
+            "或者只是在第三人称提起你而没有向你提问/搭话），请不要回复，不要调用任何工具，"
+            f"直接只输出 {SILENT_SENTINEL} 即可。\n"
+            "- 如果确实是在叫你、向你提问或让你帮忙，就正常回复"
+            f"（绝对不要输出 {SILENT_SENTINEL}）。"
+        )
     return "\n".join(lines)
 
 
@@ -209,23 +247,42 @@ def _plain_text(msg: UniMessage) -> str:
     ).strip()
 
 
-async def _fetch_quote(bot: Bot, event: Event, scope: str) -> Quote | None:
-    """提问引用的那条消息；没有引用或引用的消息取不到时为 None"""
-    reply = await reply_fetch(event, bot)
-    if not reply or not reply.msg:
-        return None
+def _quote_author_name(bot: Bot, record: Record | None, reply: Reply | None) -> str:
+    if record is not None:
+        return "你自己" if record.is_self else record.name
+    if reply is not None:
+        origin = reply.origin
+        for attr in ("sender", "author"):
+            owner = getattr(origin, attr, None)
+            if owner is not None and is_same_bot_author(bot, owner):
+                return "你自己"
+        if name := display_name(origin):
+            return name
+    return "某人"
 
-    raw = reply.msg
-    if isinstance(raw, str):
-        raw = event.get_message().__class__(raw)
-    message = UniMessage.of(raw, bot=bot)
 
-    record = recorder.find(scope, reply.id)
+async def _fetch_quote(
+    bot: Bot,
+    event: Event,
+    scope: str,
+    reply_id: str,
+    reply: Reply | None,
+) -> Quote | None:
+    """提问引用的那条消息；没有引用且缓冲里也找不到时为 None"""
+    record = recorder.find(scope, reply_id) if reply_id else None
+    if reply is not None and reply.msg:
+        raw = reply.msg
+        if isinstance(raw, str):
+            raw = event.get_message().__class__(raw)
+        message = UniMessage.of(raw, bot=bot)
+        return Quote(_quote_author_name(bot, record, reply), message)
+
+    # 官方 QQ 有时不回传 msg_elements，但 message_scene.ext 带了 ref_msg_idx，
+    # 从会话缓冲里把原消息正文捞回来照样能看懂上下文
     if record is not None:
         name = "你自己" if record.is_self else record.name
-    else:
-        name = display_name(reply.origin) or "某人"
-    return Quote(name, message)
+        return Quote(name, UniMessage.text(record.text))
+    return None
 
 
 async def _image_inputs(
@@ -267,23 +324,34 @@ async def _react(message_id: str) -> None:
         logger.opt(exception=e).debug("发送消息表情回应失败")
 
 
-async def handle(bot: Bot, event: Event, msg: UniMessage) -> None:
-    """被 @ 或被回复时走 SuperAgent 路由；模型未配置时静默跳过。"""
+async def handle(
+    bot: Bot,
+    event: Event,
+    msg: UniMessage,
+    *,
+    trigger_kind: Literal["direct", "nickname"] = "direct",
+    wake_word: str = "",
+    extra_hint: str = "",
+) -> None:
+    """被 @、被回复或命中唤醒词时走 SuperAgent 路由；模型未配置时静默跳过。"""
     endpoint = get_endpoint()
     if endpoint is None:
         return
     dispatcher.set_fallback_model(current_model())
 
     scope = scope_id(event)
-    message_id = get_message_id(event)
+    message_id = get_message_id(event, bot)
     win = delivery.record_inbound(scope, bot, event)
 
-    # 插话取消上一轮尚未发出的 Super 思考（不影响后台运行中的任何 Worker）
-    if (prev_run := _active_super_runs.get(scope)) is not None:
-        try:
-            prev_run.cancel()
-        except Exception:
-            pass
+    # 插话取消上一轮尚未发出的 Super 思考（不影响后台运行中的任何 Worker）；
+    # 仅唤醒词触发不打断正在进行的明确 @ / 回复回合
+    if (prev := _active_super_runs.get(scope)) is not None:
+        prev_run, prev_kind = prev
+        if trigger_kind == "direct" or prev_kind == "nickname":
+            try:
+                prev_run.cancel()
+            except Exception:
+                pass
 
     asker = Record(
         user_id=event.get_user_id(),
@@ -293,8 +361,7 @@ async def handle(bot: Bot, event: Event, msg: UniMessage) -> None:
         message_id=message_id,
     )
 
-    reply_seg = next((seg for seg in msg if isinstance(seg, Reply)), None)
-    reply_id = reply_seg.id if reply_seg else ""
+    reply_id, reply_obj = await extract_reply_info(bot, event, msg)
 
     # 识别是否引用了某张工单交付卡片（如 Diff 审阅图），直接绑定工单号
     ref_bundle = await board.find_ticket_by_ref(scope, reply_id) if reply_id else None
@@ -318,7 +385,7 @@ async def handle(bot: Bot, event: Event, msg: UniMessage) -> None:
     quote = (
         None
         if (history is not None or ref_bundle is not None)
-        else await _fetch_quote(bot, event, scope)
+        else await _fetch_quote(bot, event, scope, reply_id, reply_obj)
     )
 
     window = HistoryWindow.at_now(
@@ -395,7 +462,8 @@ async def handle(bot: Bot, event: Event, msg: UniMessage) -> None:
         ),
     )
 
-    await _react(message_id)
+    if trigger_kind == "direct":
+        await _react(message_id)
 
     prompt_input = await _build_prompt(msg, quote, endpoint)
     dynamic_instructions = _context(
@@ -408,6 +476,9 @@ async def handle(bot: Bot, event: Event, msg: UniMessage) -> None:
         open_tickets_summary=open_tickets_summary,
         pending_delivery_hint=pending_delivery_hint,
         referenced_ticket_hint=referenced_ticket_hint,
+        trigger_kind=trigger_kind,
+        wake_word=wake_word,
+        extra_hint=extra_hint,
     )
 
     try:
@@ -416,12 +487,14 @@ async def handle(bot: Bot, event: Event, msg: UniMessage) -> None:
             message_history=history,
             instructions=dynamic_instructions,
         ) as run:
-            _active_super_runs[scope] = run
+            _active_super_runs[scope] = (run, trigger_kind)
             try:
                 async for _ in run:
                     pass
             finally:
-                if _active_super_runs.get(scope) is run:
+                if (current := _active_super_runs.get(scope)) is not None and current[
+                    0
+                ] is run:
                     del _active_super_runs[scope]
             result = run.result
     except RunCancelled:
@@ -429,8 +502,9 @@ async def handle(bot: Bot, event: Event, msg: UniMessage) -> None:
         return
     except Exception as e:
         logger.opt(exception=e).error("SuperAgent 群聊对话请求失败")
-        await UniMessage.text(FAILED_REPLY).send(reply_to=message_id)
-        delivery.mark_passive_reply_used(scope)
+        if trigger_kind == "direct":
+            await UniMessage.text(FAILED_REPLY).send(reply_to=message_id)
+            delivery.mark_passive_reply_used(scope)
         return
 
     if result is None:
@@ -440,6 +514,12 @@ async def handle(bot: Bot, event: Event, msg: UniMessage) -> None:
     content = content.strip()
     if not content:
         logger.warning("群聊对话返回空内容")
+        return
+
+    if trigger_kind == "nickname" and _is_silent_output(content):
+        logger.info(
+            f"唤醒词「{wake_word}」触发但判定并非在叫自己，保持静默（scope={scope}）"
+        )
         return
 
     hidden = memory_tools.TOOL_NAMES | super_tools.HIDDEN_TOOL_NAMES
@@ -453,9 +533,17 @@ async def handle(bot: Bot, event: Event, msg: UniMessage) -> None:
     receipt = await send_answer(message_id, content, sections)
     delivery.mark_passive_reply_used(scope)
 
-    receipt_id = _receipt_id(receipt)
-    recorder.record_self(scope, name, content, bot.self_id, receipt_id)
-    threads.save(scope, receipt_id, result.all_messages())
+    r_ids = _receipt_ids(receipt)
+    primary_id = r_ids[0] if r_ids else ""
+    alt_id = r_ids[1] if len(r_ids) > 1 else ""
+    recorder.record_self(
+        scope, name, content, bot.self_id, message_id=primary_id, ref_id=alt_id
+    )
+    if r_ids:
+        sent_refs.record(bot.self_id, *r_ids)
+        all_msgs = result.all_messages()
+        for rid in r_ids:
+            threads.save(scope, rid, all_msgs)
 
     # 若有因被动窗口过期暂存的未交付工单，本次回复已刷新 QQ 被动窗口，立即补发
     for b in open_bundles:

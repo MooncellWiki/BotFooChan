@@ -39,6 +39,13 @@ class Record:
     """是不是机器人自己说的"""
     seq: int = 0
     """会话内的递增编号，进缓冲时分配；模型翻记录时用它指认「从哪条往前翻」"""
+    ref_id: str = ""
+    """平台引用索引（如官方 QQ 的 msg_idx / ref_idx），被回复时事件给的是这个"""
+
+    def matches_id(self, message_id: str) -> bool:
+        return bool(message_id) and (
+            self.message_id == message_id or self.ref_id == message_id
+        )
 
 
 def scope_id(event: Event) -> str:
@@ -120,7 +127,9 @@ class Recorder:
             self._next_seqs[scope] = seq + 1
             self._buffer(scope).append(replace(record, seq=seq))
 
-    def record_event(self, event: Event, msg: UniMessage, message_id: str) -> None:
+    def record_event(
+        self, event: Event, msg: UniMessage, message_id: str, ref_id: str = ""
+    ) -> None:
         self.push(
             scope_id(event),
             Record(
@@ -129,11 +138,18 @@ class Recorder:
                 text=render_text(msg),
                 at=datetime.now(TZ),
                 message_id=message_id,
+                ref_id=ref_id,
             ),
         )
 
     def record_self(
-        self, scope: str, name: str, text: str, self_id: str, message_id: str = ""
+        self,
+        scope: str,
+        name: str,
+        text: str,
+        self_id: str,
+        message_id: str = "",
+        ref_id: str = "",
     ) -> None:
         """记下机器人自己的发言，下一轮对话才接得上自己说过的话"""
         self.push(
@@ -145,6 +161,7 @@ class Recorder:
                 at=datetime.now(TZ),
                 message_id=message_id,
                 is_self=True,
+                ref_id=ref_id,
             ),
         )
 
@@ -165,7 +182,7 @@ class Recorder:
         buffer = self._buffers.get(scope)
         if not buffer:
             return None
-        return next((r for r in buffer if r.message_id == message_id), None)
+        return next((r for r in buffer if r.matches_id(message_id)), None)
 
 
 recorder = Recorder(history_config.size)
