@@ -23,6 +23,7 @@ from nonebot_plugin_alconna.uniseg import (
     Image,
     Receipt,
     Reply,
+    Text,
     UniMessage,
     get_message_id,
     message_reaction,
@@ -62,6 +63,7 @@ from src.providers.llm import (
 from src.providers.llm.media import PreparedImage, prepare_model_images
 from src.providers.llm.transcript import ToolSection, build_sections
 from src.providers.platform.mentions import extract_reply_info, is_same_bot_author
+from src.providers.platform.qq_card import extract_qq_card
 from src.providers.user_memory import get_memories
 
 from . import memory_tools, render_tools, super_tools
@@ -274,6 +276,25 @@ def _plain_text(msg: UniMessage) -> str:
     ).strip()
 
 
+def _extract_text_and_images(msg: UniMessage) -> tuple[str, list[Image]]:
+    """提取消息正文与附带图片；官 Q 卡片消息会剥离图标 URL 并把封面图作为图片附上。"""
+    images = list(msg.get(Image))
+    if (card := extract_qq_card(msg)) is not None:
+        extras = "".join(
+            segment_text(seg)
+            for seg in msg
+            if not isinstance(seg, Text | Image | Reply)
+        ).strip()
+        card_text = card.format_text(
+            preview_placeholder="[封面图]" if card.preview_url else ""
+        )
+        text = f"{extras}\n{card_text}" if extras else card_text
+        if card.preview_url:
+            images.append(Image(url=card.preview_url))
+        return text, images
+    return _plain_text(msg), images
+
+
 def _quote_author_name(bot: Bot, record: Record | None, reply: Reply | None) -> str:
     if record is not None:
         return "你自己" if record.is_self else record.name
@@ -361,17 +382,17 @@ async def _build_prompt(
     msg: UniMessage, quote: Quote | None, endpoint: ModelEndpoint
 ) -> str | list[UserContent]:
     """提问 -> 用户消息：引用的消息标明出处放在前面，图片附在后面"""
-    text = _plain_text(msg)
-    images = list(msg.get(Image))
+    text, images = _extract_text_and_images(msg)
     cached_images: list[MessageImage] = []
     if quote is not None:
-        quoted = f"【引用 {quote.name} 的消息】\n{_plain_text(quote.message)}"
+        quoted_text, quoted_images = _extract_text_and_images(quote.message)
+        quoted = f"【引用 {quote.name} 的消息】\n{quoted_text}"
         text = f"{quoted}\n\n【提问】\n{text}" if text else quoted
         if quote.cached_images:
             # 优先走历史磁盘缓存，避免官方 QQ 被引用消息的旧图床链接已过期
             cached_images.extend(quote.cached_images)
         else:
-            images.extend(quote.message.get(Image))
+            images.extend(quoted_images)
 
     contents, note = await _image_inputs(images, cached_images, endpoint)
     text = "\n".join(part for part in (text, note) if part)

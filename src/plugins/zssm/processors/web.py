@@ -33,7 +33,7 @@ async def process_web_page(url: str) -> str | None:
         content_text = None
 
         if page_content:
-            content_text = await page_content.inner_text()
+            content_text = (await page_content.inner_text()).strip() or None
 
         await context.close()
 

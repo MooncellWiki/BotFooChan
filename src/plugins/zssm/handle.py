@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 import re
@@ -21,9 +22,18 @@ from nonebot_plugin_alconna.uniseg import (
 )
 from pydantic_ai.messages import UserContent
 
-from src.providers.chat_history import HistoryWindow, scope_id
+from src.providers.chat_history import (
+    HistoryWindow,
+    MessageImage,
+    Record,
+    image_cache,
+    recorder,
+    scope_id,
+)
 from src.providers.llm import UsageTracker, resolve_endpoint
-from src.providers.llm.media import prepare_model_images
+from src.providers.llm.media import PreparedImage, prepare_model_images
+from src.providers.platform.mentions import qq_ref_msg_idx
+from src.providers.platform.qq_card import extract_qq_card
 
 from .config import plugin_config as config
 from .processors.ai import generate_ai_response
@@ -44,9 +54,104 @@ SEARCH_PROMPT = """
 """开启联网搜索时追加在系统提示词之后；不给日期的话模型连「近期」指什么都不知道"""
 TZ = ZoneInfo("Asia/Shanghai")
 
+_URL_RE = re.compile(r"\b(?:https?):\/\/[^\s\/?#]+[^\s]*\b")
+_PDF_RE = re.compile(r"\b(?:https?):\/\/[^\s\/?#]+[^\s]*\.pdf\b", re.IGNORECASE)
+_MAX_IMAGES = 2
+_CARD_PREVIEW_TOKEN = "\x00CARD_PREVIEW\x00"
+
 zssm = on_alconna(
     Alconna("zssm", Args["content?", AllParam]), extensions=[ReplyRecordExtension()]
 )
+
+
+@dataclass
+class _ExtractedMessage:
+    display: str
+    urls: list[str]
+    card_preview_url: str = ""
+    has_non_url_text: bool = False
+    unsupported_reason: str | None = None
+
+
+def _extract_uni_message(
+    uni_msg: UniMessage,
+    image_list: list[Image],
+    *,
+    allow_unsupported: bool = False,
+) -> _ExtractedMessage:
+    """把消息拆成展示文本、可抓取网页链接与图片。
+
+    QQ 官方结构化卡片（``[卡片消息]``）会单独解析：只把 ``jump_url`` 算作待抓取链接，
+    避免把 ``source_logo`` / ``preview`` 图片地址当网页丢进 Playwright；``preview``
+    则作为可选封面图交给视觉模型看。
+    """
+    if (card := extract_qq_card(uni_msg)) is not None:
+        extras: list[str] = []
+        for item in uni_msg:
+            if isinstance(item, Text):
+                continue
+            if isinstance(item, Image):
+                image_list.append(item)
+                extras.append(f"[图片 {len(image_list)}]")
+            elif not allow_unsupported and isinstance(item, Reference):
+                return _ExtractedMessage("", [], unsupported_reason="不支持引用消息")
+            elif not allow_unsupported and isinstance(item, MarketFace):
+                return _ExtractedMessage("", [], unsupported_reason="不支持商城表情")
+            else:
+                extras.append(str(item))
+        placeholder = _CARD_PREVIEW_TOKEN if card.preview_url else ""
+        card_text = card.format_text(preview_placeholder=placeholder)
+        display = f"{''.join(extras)}\n{card_text}" if extras else card_text
+        urls = [card.jump_url] if card.jump_url else []
+        has_non_url_text = bool(
+            card.title or card.desc or card.prompt or card.source or card.extra
+        )
+        return _ExtractedMessage(
+            display=display,
+            urls=urls,
+            card_preview_url=card.preview_url,
+            has_non_url_text=has_non_url_text,
+        )
+
+    display = ""
+    for item in uni_msg:
+        if isinstance(item, Image):
+            # 图片按出现顺序编号，与随消息附上的图片一一对应
+            image_list.append(item)
+            display += f"[图片 {len(image_list)}]"
+        elif not allow_unsupported and isinstance(item, Reference):
+            return _ExtractedMessage("", [], unsupported_reason="不支持引用消息")
+        elif not allow_unsupported and isinstance(item, MarketFace):
+            return _ExtractedMessage("", [], unsupported_reason="不支持商城表情")
+        else:
+            display += str(item)
+
+    urls = _URL_RE.findall(display)
+    non_url_text = _URL_RE.sub("", display).strip()
+    return _ExtractedMessage(
+        display=display,
+        urls=urls,
+        has_non_url_text=bool(non_url_text),
+    )
+
+
+def _strip_preview_token(text: str, replacement: str = "") -> str:
+    if replacement:
+        text = text.replace(_CARD_PREVIEW_TOKEN, replacement, 1)
+    return text.replace(f"\n{_CARD_PREVIEW_TOKEN}", "").replace(_CARD_PREVIEW_TOKEN, "")
+
+
+async def _load_optional_image(
+    url: str,
+    cached: tuple[MessageImage, ...] = (),
+) -> PreparedImage | None:
+    """加载卡片封面图或图片直链：优先复用聊天记录缓存，失败返回 None 不阻断主流程。"""
+    for item in cached:
+        if item.segment.url == url or len(cached) == 1:
+            if (prepared := await image_cache.load(item)) is not None:
+                return prepared
+    prepared_list = await prepare_model_images([Image(url=url)])
+    return prepared_list[0] if prepared_list else None
 
 
 async def _react(emoji: str, msg_id: str, event: Event, bot: Bot) -> None:
@@ -78,18 +183,27 @@ async def handle(
         content: 消息内容
     """
     msg = event.get_message()
+    scope = scope_id(event)
     tracker = UsageTracker()
     system_prompt = SYSTEM_PROMPT_RAW
     if config.zssm_ai_web_search:
         system_prompt += SEARCH_PROMPT.format(today=datetime.now(TZ))
     user_prompt = ""
     image_list: list[Image] = []
-    url_pattern = r"\b(?:https?):\/\/[^\s\/?#]+[^\s]*\b"
-    pdf_pattern = r"\b(?:https?):\/\/[^\s\/?#]+[^\s]*\.pdf\b"
-    raw_user_input = ""
+    cached_reply_images: tuple[MessageImage, ...] = ()
+    card_preview_url = ""
+    msg_urls: list[str] = []
+    has_non_url_text = False
 
-    # 处理回复消息
+    # 处理回复消息；官 Q 偶发不下发 msg_elements 时从会话缓冲按 ref_msg_idx 捞回
     reply = ext.get_reply(msg_id)
+    fallback_record: Record | None = None
+    reply_record: Record | None = None
+    if reply is not None:
+        reply_record = recorder.find(scope, str(reply.id))
+    elif ref_idx := qq_ref_msg_idx(event):
+        fallback_record = recorder.find(scope, ref_idx)
+
     if reply:
         reply_msg_raw = reply.msg
 
@@ -102,46 +216,47 @@ async def handle(
             reply_msg_raw = msg.__class__(reply_msg_raw)
 
         reply_msg = UniMessage.generate_sync(message=reply_msg_raw)  # pyright: ignore[reportAttributeAccessIssue]
+        extracted = _extract_uni_message(reply_msg, image_list)
+        if extracted.unsupported_reason:
+            return await UniMessage(Text(extracted.unsupported_reason)).send(
+                reply_to=Reply(msg_id)
+            )
+        user_prompt += f"<type: text>\n{extracted.display}\n</type: text>"
+        msg_urls.extend(extracted.urls)
+        if extracted.card_preview_url:
+            card_preview_url = extracted.card_preview_url
+        has_non_url_text = has_non_url_text or extracted.has_non_url_text
+        if reply_record is not None and reply_record.images:
+            cached_reply_images = reply_record.images
+    elif fallback_record is not None:
+        fallback_text = fallback_record.text
+        cached_reply_images = fallback_record.images
+        if cached_reply_images and not fallback_text:
+            fallback_text = " ".join(
+                f"[图片 {i}]" for i in range(1, len(cached_reply_images) + 1)
+            )
+        user_prompt += f"<type: text>\n{fallback_text}\n</type: text>"
+        msg_urls.extend(_URL_RE.findall(fallback_text))
+        if _URL_RE.sub("", fallback_text).strip():
+            has_non_url_text = True
 
-        reply_msg_display = ""
-        for item in reply_msg:
-            if isinstance(item, Image):
-                # 图片按出现顺序编号，与随消息附上的图片一一对应
-                image_list.append(item)
-                reply_msg_display += f"[图片 {len(image_list)}]"
-            elif isinstance(item, Reference):
-                return await UniMessage(Text("不支持引用消息")).send(
-                    reply_to=Reply(msg_id)
-                )
-            elif isinstance(item, MarketFace):
-                return await UniMessage(Text("不支持商城表情")).send(
-                    reply_to=Reply(msg_id)
-                )
-            else:
-                reply_msg_display += str(item)
-
-        user_prompt += f"<type: text>\n{reply_msg_display}\n</type: text>"
-        raw_user_input += reply_msg_display
+    has_quoted = reply is not None or fallback_record is not None
 
     # 处理输入内容
     if content.available:
-        any_content = content.result
-
-        any_content_display = ""
-        for item in any_content:
-            if isinstance(item, Image):
-                image_list.append(item)
-                any_content_display += f"[图片 {len(image_list)}]"
-            else:
-                any_content_display += str(item)
-
-        if reply:
-            user_prompt += f"<type: interest>\n{any_content_display}\n</type: interest>"
+        extracted = _extract_uni_message(
+            content.result, image_list, allow_unsupported=True
+        )
+        if has_quoted:
+            user_prompt += f"<type: interest>\n{extracted.display}\n</type: interest>"
         else:
-            user_prompt += f"<type: text>\n{any_content_display}\n</type: text>"
-        raw_user_input += any_content_display
+            user_prompt += f"<type: text>\n{extracted.display}\n</type: text>"
+        msg_urls.extend(extracted.urls)
+        if not card_preview_url and extracted.card_preview_url:
+            card_preview_url = extracted.card_preview_url
+        has_non_url_text = has_non_url_text or extracted.has_non_url_text
 
-    if not user_prompt and not image_list:
+    if not user_prompt and not image_list and not cached_reply_images:
         return await UniMessage(Text("请回复或输入内容")).send(reply_to=Reply(msg_id))
 
     # 验证API配置
@@ -153,14 +268,15 @@ async def handle(
 
     await _react("424", msg_id, event, bot)
 
-    # 处理图片, 最多2张
-    if len(image_list) > 2:
-        return await UniMessage(Text("图片数量超过限制, 最多 2 张")).send(
+    # 处理消息里显式附带的图片, 最多 2 张
+    if len(image_list) > _MAX_IMAGES:
+        return await UniMessage(Text(f"图片数量超过限制, 最多 {_MAX_IMAGES} 张")).send(
             reply_to=Reply(msg_id)
         )
 
     # 图片直接交给模型看，不再先让另一个模型转述成文字
     image_inputs: list[UserContent] = []
+    attached_images = 0
     if image_list:
         if not endpoint.supports_vision:
             return await UniMessage(
@@ -171,31 +287,82 @@ async def handle(
         # 少一张 [图片 N] 就对不上号了，干脆整体报错
         if len(prepared_images) < len(image_list):
             return await UniMessage(Text("图片获取失败")).send(reply_to=Reply(msg_id))
-        for idx, img in enumerate(prepared_images, 1):
+        for img in prepared_images:
+            attached_images += 1
             if img.note:
-                image_inputs.append(f"[图片 {idx}]{img.note}：")
+                image_inputs.append(f"[图片 {attached_images}]{img.note}：")
             image_inputs.append(img.content)
+    if fallback_record is not None and cached_reply_images and endpoint.supports_vision:
+        remaining = _MAX_IMAGES - attached_images
+        if remaining > 0:
+            with tracker.stage("读取图片"):
+                for cached_img in cached_reply_images[:remaining]:
+                    if (prepared := await image_cache.load(cached_img)) is not None:
+                        attached_images += 1
+                        if prepared.note:
+                            image_inputs.append(
+                                f"[图片 {attached_images}]{prepared.note}："
+                            )
+                        image_inputs.append(prepared.content)
 
-    # 处理URL和PDF - 只从原始用户输入中提取URL，而不是从完整的user_prompt中提取
-    msg_urls = re.findall(url_pattern, raw_user_input)
+    # 卡片封面图按可选视觉素材加载：不支持视觉或下载失败时退回纯文本卡片，不中断解释
+    if card_preview_url:
+        preview_prepared: PreparedImage | None = None
+        if endpoint.supports_vision and attached_images < _MAX_IMAGES:
+            with tracker.stage("读取图片"):
+                preview_prepared = await _load_optional_image(
+                    card_preview_url, cached_reply_images
+                )
+        if preview_prepared is not None:
+            attached_images += 1
+            user_prompt = _strip_preview_token(
+                user_prompt, f"[图片 {attached_images}]（卡片封面图）"
+            )
+            if preview_prepared.note:
+                image_inputs.append(
+                    f"[图片 {attached_images}]{preview_prepared.note}："
+                )
+            image_inputs.append(preview_prepared.content)
+        else:
+            user_prompt = _strip_preview_token(user_prompt)
 
+    # 处理URL和PDF - 只从原始用户输入与卡片 jump_url 中提取链接
     if msg_urls:
-        # 尝试处理第一个链接
         url = msg_urls[0]
         logger.info(f"处理URL: {url}")
 
         # 尝试检测链接内容类型
+        content_type = ""
         try:
             async with httpx.AsyncClient() as client:
                 head_response = await client.head(url, follow_redirects=True)
                 content_type = head_response.headers.get("Content-Type", "").lower()
-                is_pdf = re.match(pdf_pattern, url) or "application/pdf" in content_type
+                is_pdf = bool(_PDF_RE.match(url)) or "application/pdf" in content_type
                 logger.info(f"链接内容类型: {content_type} - {head_response.url}")
         except Exception:
             # 如果HEAD请求失败，使用URL后缀判断
-            is_pdf = re.match(pdf_pattern, url)
+            is_pdf = bool(_PDF_RE.match(url))
 
-        if is_pdf:
+        is_image_url = content_type.startswith("image/")
+        if is_image_url:
+            # 图片直链不交给 Playwright 当网页抓，尽量直接交给视觉模型看
+            img_loaded = False
+            if endpoint.supports_vision and attached_images < _MAX_IMAGES:
+                with tracker.stage("读取图片"):
+                    if (prepared := await _load_optional_image(url)) is not None:
+                        attached_images += 1
+                        user_prompt += f"\n[图片 {attached_images}]"
+                        if prepared.note:
+                            image_inputs.append(
+                                f"[图片 {attached_images}]{prepared.note}："
+                            )
+                        image_inputs.append(prepared.content)
+                        img_loaded = True
+            if not img_loaded and not has_non_url_text and not attached_images:
+                return await UniMessage(Text("无法获取页面内容")).send(
+                    reply_to=Reply(msg_id)
+                )
+        elif is_pdf:
             # 处理PDF链接
             await UniMessage(Text("正在尝试处理PDF文件")).send(reply_to=Reply(msg_id))
 
@@ -203,6 +370,13 @@ async def handle(
                 pdf_content = await process_pdf(url)
             if pdf_content:
                 user_prompt += f"\n<type: pdf, url: {url}>\n{pdf_content}\n</type: pdf>"
+            elif has_non_url_text or attached_images:
+                user_prompt += (
+                    f"\n<type: pdf, url: {url}>\n"
+                    "（未能读取该 PDF 正文，请根据已有的标题、描述、图片或聊天上下文"
+                    "尽量解释，拿不准的直接说明）\n"
+                    "</type: pdf>"
+                )
             else:
                 return await UniMessage(
                     Text("无法处理PDF文件，请检查文件是否有效且大小合适")
@@ -225,21 +399,32 @@ async def handle(
                     user_prompt += (
                         f"\n<type: pdf, url: {url}>\n{pdf_content}\n</type: pdf>"
                     )
+                elif has_non_url_text or attached_images:
+                    user_prompt += (
+                        f"\n<type: web_page, url: {url}>\n"
+                        "（未能打开该链接获取网页正文，请根据已有的标题、描述、图片"
+                        "或聊天上下文尽量解释，拿不准的直接说明）\n"
+                        "</type: web_page>"
+                    )
                 else:
                     return await UniMessage(Text("无法获取页面内容")).send(
                         reply_to=Reply(msg_id)
                     )
 
     # 如果处理了URL/PDF或图片, 更新反应
-    if msg_urls or image_list:
+    if msg_urls or attached_images:
         await _react("314", msg_id, event, bot)
 
     # 附带被解释内容之前的几条聊天，更早的交给模型用工具自己翻。
     # 回复了某条就锚在那条上，否则锚在命令本身之前
-    scope = scope_id(event)
+    anchor_id = (
+        str(reply.id)
+        if reply is not None
+        else (fallback_record.message_id if fallback_record is not None else "")
+    )
     window = (
-        HistoryWindow.at_message(scope, reply.id, with_images=endpoint.supports_vision)
-        if reply
+        HistoryWindow.at_message(scope, anchor_id, with_images=endpoint.supports_vision)
+        if anchor_id
         else HistoryWindow.at_now(scope, msg_id, with_images=endpoint.supports_vision)
     )
     if window and (context := window.recent(config.zssm_context_size)):

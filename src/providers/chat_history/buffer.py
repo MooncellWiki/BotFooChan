@@ -23,6 +23,8 @@ from nonebot_plugin_alconna.uniseg import (
     UniMessage,
 )
 
+from src.providers.platform.qq_card import extract_qq_card
+
 from .config import history_config
 from .images import MessageImage
 
@@ -113,6 +115,12 @@ def segment_text(seg: Segment) -> str:
 
 def render_text(msg: UniMessage) -> str:
     """把消息渲染成一行纯文本，非文本段落用占位符表示"""
+    if (card := extract_qq_card(msg)) is not None:
+        extras = [segment_text(seg) for seg in msg if not isinstance(seg, Text)]
+        card_text = card.format_text(
+            preview_placeholder="[封面图]" if card.preview_url else ""
+        )
+        return " ".join([*extras, *card_text.split()])
     return " ".join("".join(segment_text(seg) for seg in msg).split())
 
 
@@ -143,9 +151,12 @@ class Recorder:
     def record_event(
         self, event: Event, msg: UniMessage, message_id: str, ref_id: str = ""
     ) -> Record | None:
+        image_segs = list(msg.get(Image))
+        if (card := extract_qq_card(msg)) is not None and card.preview_url:
+            image_segs.append(Image(url=card.preview_url))
         images = tuple(
             MessageImage(index=index, segment=seg)
-            for index, seg in enumerate(msg.get(Image), 1)
+            for index, seg in enumerate(image_segs, 1)
         )
         return self.push(
             scope_id(event),
