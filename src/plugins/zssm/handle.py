@@ -19,10 +19,11 @@ from nonebot_plugin_alconna.uniseg import (
     UniMessage,
     message_reaction,
 )
+from pydantic_ai.messages import UserContent
 
-from src.providers.chat_history import HistoryWindow, format_records, scope_id
+from src.providers.chat_history import HistoryWindow, scope_id
 from src.providers.llm import UsageTracker, resolve_endpoint
-from src.providers.llm.media import as_model_inputs
+from src.providers.llm.media import prepare_model_images
 
 from .config import plugin_config as config
 from .processors.ai import generate_ai_response
@@ -159,17 +160,21 @@ async def handle(
         )
 
     # 图片直接交给模型看，不再先让另一个模型转述成文字
-    image_inputs = []
+    image_inputs: list[UserContent] = []
     if image_list:
         if not endpoint.supports_vision:
             return await UniMessage(
                 Text(f"当前模型 {config.zssm_ai_model} 看不了图片")
             ).send(reply_to=Reply(msg_id))
         with tracker.stage("读取图片"):
-            image_inputs = await as_model_inputs(image_list)
+            prepared_images = await prepare_model_images(image_list)
         # 少一张 [图片 N] 就对不上号了，干脆整体报错
-        if len(image_inputs) < len(image_list):
+        if len(prepared_images) < len(image_list):
             return await UniMessage(Text("图片获取失败")).send(reply_to=Reply(msg_id))
+        for idx, img in enumerate(prepared_images, 1):
+            if img.note:
+                image_inputs.append(f"[图片 {idx}]{img.note}：")
+            image_inputs.append(img.content)
 
     # 处理URL和PDF - 只从原始用户输入中提取URL，而不是从完整的user_prompt中提取
     msg_urls = re.findall(url_pattern, raw_user_input)
@@ -233,13 +238,13 @@ async def handle(
     # 回复了某条就锚在那条上，否则锚在命令本身之前
     scope = scope_id(event)
     window = (
-        HistoryWindow.at_message(scope, reply.id)
+        HistoryWindow.at_message(scope, reply.id, with_images=endpoint.supports_vision)
         if reply
-        else HistoryWindow.at_now(scope, msg_id)
+        else HistoryWindow.at_now(scope, msg_id, with_images=endpoint.supports_vision)
     )
     if window and (context := window.recent(config.zssm_context_size)):
         user_prompt = (
-            f"<type: context>\n{format_records(context)}\n</type: context>\n"
+            f"<type: context>\n{window.format(context)}\n</type: context>\n"
             f"{user_prompt}"
         )
 

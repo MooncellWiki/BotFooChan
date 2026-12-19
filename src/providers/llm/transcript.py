@@ -54,6 +54,7 @@ _TOOL_ALIASES = {
     "memory": "记忆",
     "read_chat_history": "翻聊天记录",
     "search_chat_history": "搜索聊天记录",
+    "view_image": "查看图片",
 }
 """工具的中文名（服务商内置的，加上 providers.chat_history 的翻记录工具），
 未收录的直接显示原始工具名"""
@@ -153,9 +154,16 @@ def build_sections(
     """tool_call_id -> 调用片段，结果回填到同一段里，避免调用与结果分成两块"""
 
     for message in messages:
+        # ToolReturn.content 会在同一个 ModelRequest 里紧跟 ToolReturnPart 附带一个
+        # UserPromptPart（如 view_image 返回的原图），它不是用户新发言，不渲染成用户气泡
+        has_tool_return = any(
+            isinstance(part, BaseToolReturnPart) for part in message.parts
+        )
         for part in message.parts:
             # 人设（SystemPromptPart / InstructionPart）不展示
             if isinstance(part, UserPromptPart):
+                if has_tool_return:
+                    continue
                 text, images = _user_content(part)
                 if text or images:
                     sections.append(UserSection(text, images))

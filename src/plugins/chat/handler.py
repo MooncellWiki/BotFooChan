@@ -10,6 +10,7 @@
   ``ref_idx`` 自动识别对应工单号，实现「引用卡片说批准即写入」。
 """
 
+import asyncio
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -40,9 +41,11 @@ from src.providers.agent_runtime.dispatcher import format_pending_delivery_hint
 from src.providers.chat_history import (
     TZ,
     HistoryWindow,
+    MessageImage,
     Record,
     display_name,
     format_records,
+    image_cache,
     recorder,
     render_text,
     scope_id,
@@ -55,7 +58,7 @@ from src.providers.llm import (
     create_agent,
     split_inline_thinking,
 )
-from src.providers.llm.media import as_model_inputs
+from src.providers.llm.media import PreparedImage, prepare_model_images
 from src.providers.llm.transcript import ToolSection, build_sections
 from src.providers.platform.mentions import extract_reply_info, is_same_bot_author
 from src.providers.user_memory import get_memories
@@ -98,7 +101,7 @@ tell_worker / retry_ticket / cancel_ticket 处理
 猜测或擅自改写正文）；表达「驳回 / 不要了」时调用 reject_wiki_draft
 - 当群里的编辑明确纠正了某条 Wiki 模板写法或命名规范，并希望以后记住时，\
 调用 propose_wiki_rule 写入候选规则库（不会直接覆盖正式规范，待后台审核生效）
-- 提问里带的图片会一起给你，结合图片回答{search}
+- 提问里带的图片会一起给你，结合图片回答{vision_history}{search}
 - 不知道就说不知道，别编；拿不准对方指什么就直接问一句
 - 只输出你要说的话，不要带「{name}：」之类的前缀，也不要复述聊天记录
 
@@ -114,6 +117,13 @@ tell_worker / retry_ticket / cancel_ticket 处理
 工具鉴权结果为准
 """
 
+VISION_HISTORY_HINT = (
+    "\n- 聊天记录里标有 (img#编号) 的消息带有原图；当对方提到「刚才那张图」"
+    "「上面几张卡/截图」或需要看历史图片才能回答时，调用 view_image 传入对应的 "
+    "img#编号（支持一次传多个）直接看原图，不要只凭 [图片] 占位符猜测，也不要让对方重发"
+    "\n- 如果收到的图片附带「动图」抽帧拼图说明，请把它当成同一段连续动画理解，"
+    "不要说成多张静图"
+)
 SEARCH_HINT = "\n- 涉及新闻、近期发生的事或你拿不准的事实，先联网搜索再回答，别凭印象说"
 
 
@@ -123,6 +133,7 @@ class Quote:
 
     name: str
     message: UniMessage
+    cached_images: tuple[MessageImage, ...] = ()
 
 
 def _who(record: Record) -> str:
@@ -182,7 +193,7 @@ def _is_silent_output(text: str) -> bool:
 
 def _context(
     *,
-    records: list[Record],
+    formatted_records: str,
     asker: Record,
     participants: dict[str, str],
     memories: dict[str, str],
@@ -216,7 +227,7 @@ def _context(
         [
             "",
             "【群里最近的聊天记录】（越靠下越新，开头的 #数字 是编号）",
-            format_records(records, with_id=True, self_label=SELF_LABEL) or "（暂无）",
+            formatted_records or "（暂无）",
             "",
             "【你记得的群友档案】",
             _format_memories(participants, memories),
@@ -275,28 +286,59 @@ async def _fetch_quote(
         if isinstance(raw, str):
             raw = event.get_message().__class__(raw)
         message = UniMessage.of(raw, bot=bot)
-        return Quote(_quote_author_name(bot, record, reply), message)
+        cached = record.images if (record is not None and record.images) else ()
+        return Quote(
+            _quote_author_name(bot, record, reply), message, cached_images=cached
+        )
 
     # 官方 QQ 有时不回传 msg_elements，但 message_scene.ext 带了 ref_msg_idx，
-    # 从会话缓冲里把原消息正文捞回来照样能看懂上下文
+    # 从会话缓冲里把原消息正文和缓存图片一起捞回来，照样能看懂上下文与原图
     if record is not None:
         name = "你自己" if record.is_self else record.name
-        return Quote(name, UniMessage.text(record.text))
+        return Quote(name, UniMessage.text(record.text), cached_images=record.images)
     return None
 
 
+def _pack_prepared_images(prepared: Sequence[PreparedImage]) -> list[UserContent]:
+    """把规整后的图片打包成 UserContent，动图拼图额外附带阅读说明"""
+    parts: list[UserContent] = []
+    for idx, item in enumerate(prepared, 1):
+        if item.note:
+            parts.append(f"图片 {idx}{item.note}：")
+        parts.append(item.content)
+    return parts
+
+
 async def _image_inputs(
-    images: Sequence[Image], endpoint: ModelEndpoint
+    images: Sequence[Image],
+    cached_images: Sequence[MessageImage],
+    endpoint: ModelEndpoint,
 ) -> tuple[list[UserContent], str]:
     """图片 -> 模型输入，外加一句交代看不到/没取到的图片的说明"""
-    if not images:
+    total = len(images) + len(cached_images)
+    if total == 0:
         return [], ""
     if not endpoint.supports_vision or chat_config.max_images <= 0:
-        return [], f"（附了 {len(images)} 张图片，但你现在看不了图）"
-    contents = await as_model_inputs(images, limit=chat_config.max_images)
-    if missing := len(images) - len(contents):
-        return list(contents), f"（另有 {missing} 张图片没能交给你）"
-    return list(contents), ""
+        return [], f"（附了 {total} 张图片，但你现在看不了图）"
+
+    limit = chat_config.max_images
+    direct_selected = list(images[:limit])
+    cached_selected = list(cached_images[: max(0, limit - len(direct_selected))])
+
+    prepared: list[PreparedImage] = []
+    if direct_selected:
+        prepared.extend(await prepare_model_images(direct_selected))
+    if cached_selected:
+        for item in await asyncio.gather(
+            *(image_cache.load(img) for img in cached_selected)
+        ):
+            if item is not None:
+                prepared.append(item)
+
+    contents = _pack_prepared_images(prepared)
+    if missing := total - len(prepared):
+        return contents, f"（另有 {missing} 张图片没能交给你）"
+    return contents, ""
 
 
 async def _build_prompt(
@@ -305,12 +347,17 @@ async def _build_prompt(
     """提问 -> 用户消息：引用的消息标明出处放在前面，图片附在后面"""
     text = _plain_text(msg)
     images = list(msg.get(Image))
+    cached_images: list[MessageImage] = []
     if quote is not None:
         quoted = f"【引用 {quote.name} 的消息】\n{_plain_text(quote.message)}"
         text = f"{quoted}\n\n【提问】\n{text}" if text else quoted
-        images.extend(quote.message.get(Image))
+        if quote.cached_images:
+            # 优先走历史磁盘缓存，避免官方 QQ 被引用消息的旧图床链接已过期
+            cached_images.extend(quote.cached_images)
+        else:
+            images.extend(quote.message.get(Image))
 
-    contents, note = await _image_inputs(images, endpoint)
+    contents, note = await _image_inputs(images, cached_images, endpoint)
     text = "\n".join(part for part in (text, note) if part)
     if not contents:
         return text or "（没有文字内容）"
@@ -388,8 +435,13 @@ async def handle(
         else await _fetch_quote(bot, event, scope, reply_id, reply_obj)
     )
 
+    can_view_images = endpoint.supports_vision and chat_config.max_images > 0
     window = HistoryWindow.at_now(
-        scope, message_id, with_id=True, self_label=SELF_LABEL
+        scope,
+        message_id,
+        with_id=True,
+        with_images=can_view_images,
+        self_label=SELF_LABEL,
     )
     records = window.recent(chat_config.context_size)
     participants = _participants(records) | {asker.user_id: asker.name}
@@ -428,6 +480,7 @@ async def handle(
         endpoint,
         instructions=INSTRUCTIONS.format(
             name=name,
+            vision_history=VISION_HISTORY_HINT if can_view_images else "",
             search=SEARCH_HINT
             if chat_config.web_search and endpoint.supports_web_search
             else "",
@@ -444,7 +497,7 @@ async def handle(
         task="chat_super",
     )
     memory_tools.register(agent, participants)
-    window.register(agent)
+    window.register(agent, can_view_images=can_view_images)
     super_tools.register(
         agent,
         super_tools.SuperToolContext(
@@ -457,7 +510,9 @@ async def handle(
             trigger_msg_id=win.msg_id,
             default_site=default_site,
             wiki_enabled=wiki_enabled,
-            context_snapshot=format_records(records[-12:], self_label=SELF_LABEL),
+            context_snapshot=format_records(
+                records[-12:], with_images=False, self_label=SELF_LABEL
+            ),
             referenced_ticket_id=ref_bundle.ticket.id if ref_bundle else None,
         ),
     )
@@ -467,7 +522,7 @@ async def handle(
 
     prompt_input = await _build_prompt(msg, quote, endpoint)
     dynamic_instructions = _context(
-        records=records,
+        formatted_records=window.format(records),
         asker=asker,
         participants=participants,
         memories=memories,

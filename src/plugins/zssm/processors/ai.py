@@ -72,7 +72,7 @@ async def generate_ai_response(
         web_search=config.zssm_ai_web_search,
     )
     if window is not None:
-        window.register(agent)
+        window.register(agent, can_view_images=endpoint.supports_vision)
 
     logger.info(f"开始生成AI响应: {config.zssm_ai_model}")
     try:

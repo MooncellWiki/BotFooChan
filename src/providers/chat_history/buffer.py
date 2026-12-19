@@ -1,12 +1,14 @@
 """群聊消息环形缓冲。
 
 只放内存、不落库：需要的本来就只有最近一两百条，重启后重新积累即可，
-也免得把整个群的聊天记录长期存下来。
+也免得把整个群的聊天记录长期存下来。消息里的图片只保留轻量索引，
+实际字节由 :mod:`.images` 后台异步压成模型尺寸后落盘缓存，供模型按需查看。
 """
 
 from collections import deque
 from dataclasses import dataclass, replace
 from datetime import datetime
+import re
 from zoneinfo import ZoneInfo
 
 from nonebot.adapters import Event
@@ -22,8 +24,14 @@ from nonebot_plugin_alconna.uniseg import (
 )
 
 from .config import history_config
+from .images import MessageImage
 
 TZ = ZoneInfo("Asia/Shanghai")
+
+# 官方 QQ 部分图片消息会在文本段里附带原始附件占位标签，记入历史时去掉免得占篇幅
+_QQ_ATTACHMENT_TAG = re.compile(
+    r'<attachmentType="[^"]*",attachmentIndex=\d+(?:,description="[^"]*")?>'
+)
 
 
 @dataclass(frozen=True)
@@ -38,9 +46,11 @@ class Record:
     is_self: bool = False
     """是不是机器人自己说的"""
     seq: int = 0
-    """会话内的递增编号，进缓冲时分配；模型翻记录时用它指认「从哪条往前翻」"""
+    """会话内的递增编号，进缓冲时分配；模型翻记录、看图时用它指认消息"""
     ref_id: str = ""
     """平台引用索引（如官方 QQ 的 msg_idx / ref_idx），被回复时事件给的是这个"""
+    images: tuple[MessageImage, ...] = ()
+    """消息里附带的图片元数据（按出现顺序编号，用于按需看图与补捞引用图）"""
 
     def matches_id(self, message_id: str) -> bool:
         return bool(message_id) and (
@@ -89,7 +99,7 @@ def sender_name(event: Event) -> str:
 def segment_text(seg: Segment) -> str:
     """单个消息段的文本形式，非文本段落用占位符表示"""
     if isinstance(seg, Text):
-        return seg.text
+        return _QQ_ATTACHMENT_TAG.sub("", seg.text)
     if isinstance(seg, At):
         return f"@{seg.display or seg.target}"
     if isinstance(seg, AtAll):
@@ -121,16 +131,23 @@ class Recorder:
         """下一条进缓冲的消息将拿到的编号"""
         return self._next_seqs.get(scope, 1)
 
-    def push(self, scope: str, record: Record) -> None:
-        if record.text:
-            seq = self.next_seq(scope)
-            self._next_seqs[scope] = seq + 1
-            self._buffer(scope).append(replace(record, seq=seq))
+    def push(self, scope: str, record: Record) -> Record | None:
+        if not record.text and not record.images:
+            return None
+        seq = self.next_seq(scope)
+        self._next_seqs[scope] = seq + 1
+        stored = replace(record, seq=seq)
+        self._buffer(scope).append(stored)
+        return stored
 
     def record_event(
         self, event: Event, msg: UniMessage, message_id: str, ref_id: str = ""
-    ) -> None:
-        self.push(
+    ) -> Record | None:
+        images = tuple(
+            MessageImage(index=index, segment=seg)
+            for index, seg in enumerate(msg.get(Image), 1)
+        )
+        return self.push(
             scope_id(event),
             Record(
                 user_id=event.get_user_id(),
@@ -139,6 +156,7 @@ class Recorder:
                 at=datetime.now(TZ),
                 message_id=message_id,
                 ref_id=ref_id,
+                images=images,
             ),
         )
 
@@ -150,9 +168,9 @@ class Recorder:
         self_id: str,
         message_id: str = "",
         ref_id: str = "",
-    ) -> None:
+    ) -> Record | None:
         """记下机器人自己的发言，下一轮对话才接得上自己说过的话"""
-        self.push(
+        return self.push(
             scope,
             Record(
                 user_id=self_id,
