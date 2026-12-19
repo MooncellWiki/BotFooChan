@@ -34,9 +34,17 @@ class ScopedConfig(BaseModel):
     max_images: int = Field(default=4, ge=0)
     """单次最多交给模型几张图片（仅对支持图片输入的模型生效），0 为不看图"""
     render_image: bool = True
-    """长回答渲染成图片；关闭时发纯文本"""
+    """允许在真正需要时（表格、公式、超长折叠或按需卡片）以图片形式折叠；关闭时始终发纯文本分段"""
+    segment_max_chars: int = Field(default=350, ge=80, le=2000)
+    """分段发送时单条纯文本消息的目标字数上限；超出会按段落或句子拆成多条发送"""
+    max_segments: int = Field(default=4, ge=1, le=10)
+    """单次回答最多分成几条消息发出（QQ 官方群聊受被动回复上限限制，自动不超额）"""
+    fold_length: int = Field(default=1200, ge=200)
+    """纯文本正文总字数超过此阈值时自动折叠为图片（需开启 render_image）"""
+    segment_delay_ms: int = Field(default=350, ge=0, le=3000)
+    """分段发送相邻消息之间的短暂间隔（毫秒），保证到达顺序并更像自然聊天"""
     send_thinking: bool = False
-    """长回答排版时附上思维链"""
+    """长回答折叠成图片排版时附上思维链（不会因为有思维链就把普通回复转图）"""
     blacklist: set[str] = Field(default_factory=set)
     """不接话的账号 id：群里其它机器人写在这里，免得两边你一句我一句聊起来。
 

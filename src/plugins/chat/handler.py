@@ -18,6 +18,7 @@ from typing import Literal
 
 from nonebot import logger
 from nonebot.adapters import Bot, Event
+from nonebot.adapters.qq import Bot as QQBot
 from nonebot_plugin_alconna.uniseg import (
     Image,
     Receipt,
@@ -63,7 +64,7 @@ from src.providers.llm.transcript import ToolSection, build_sections
 from src.providers.platform.mentions import extract_reply_info, is_same_bot_author
 from src.providers.user_memory import get_memories
 
-from . import memory_tools, super_tools
+from . import memory_tools, render_tools, super_tools
 from .config import chat_config, current_model, get_endpoint, self_name
 from .rule import ignored_ids
 from .send import send_answer
@@ -103,7 +104,16 @@ tell_worker / retry_ticket / cancel_ticket 处理
 调用 propose_wiki_rule 写入候选规则库（不会直接覆盖正式规范，待后台审核生效）
 - 提问里带的图片会一起给你，结合图片回答{vision_history}{search}
 - 不知道就说不知道，别编；拿不准对方指什么就直接问一句
-- 只输出你要说的话，不要带「{name}：」之类的前缀，也不要复述聊天记录
+- 只输出你要说的话，不要带「{name}：」之类的前缀，不要复述聊天记录，\
+也不要写动作/神态/心理旁白（比如「（笑）」「*点头*」）
+
+输出与排版：
+- 默认用纯文本自然回复，不要用 Markdown 装饰符（不要 **加粗**、### 标题、\
+无意义的反引号），像真人在群里打字一样，方便群友阅读和复制内容
+- 一两句话能说完的直接一段写完；回答包含多个要点、步骤或既要解释又要给参考内容时，\
+用空行自然分段，系统会按段分成几条连续消息发出去（每段简明扼要，不要整篇糊成一大坨）
+- 给对方直接复制的指令、代码、模板或 Wikitext 片段，单独放进一个代码块\
+（系统会把它单独发成一条干净消息，方便一键复制）{render_card}
 
 关于群友记忆：
 - 下面附着你记得的群友档案，聊天或推荐吃喝时自然使用，别生硬念出来
@@ -125,6 +135,12 @@ VISION_HISTORY_HINT = (
     "不要说成多张静图"
 )
 SEARCH_HINT = "\n- 涉及新闻、近期发生的事或你拿不准的事实，先联网搜索再回答，别凭印象说"
+RENDER_CARD_HINT = (
+    "\n- 只有在真正需要复杂排版或折叠大段内容时（多列对比表、复杂数学公式、"
+    "很长的结构化对照/报告，或群友明确要求发图/做成卡片），才调用 render_markdown "
+    "生成折叠图片卡片；调用后正文只用简短纯文本说结论和方便复制的关键信息，"
+    "不要把图里的长内容再重复写一遍"
+)
 
 
 @dataclass
@@ -484,6 +500,7 @@ async def handle(
             search=SEARCH_HINT
             if chat_config.web_search and endpoint.supports_web_search
             else "",
+            render_card=RENDER_CARD_HINT if chat_config.render_image else "",
         )
         + (f"\n\n补充人设：\n{chat_config.prompt}" if chat_config.prompt else "")
         + (
@@ -498,6 +515,9 @@ async def handle(
     )
     memory_tools.register(agent, participants)
     window.register(agent, can_view_images=can_view_images)
+    cards = render_tools.CardRegistry()
+    if chat_config.render_image:
+        cards.register(agent)
     super_tools.register(
         agent,
         super_tools.SuperToolContext(
@@ -567,17 +587,21 @@ async def handle(
 
     content, _ = split_inline_thinking(result.output)
     content = content.strip()
-    if not content:
+    if not content and not cards:
         logger.warning("群聊对话返回空内容")
         return
 
-    if trigger_kind == "nickname" and _is_silent_output(content):
+    if trigger_kind == "nickname" and not cards and _is_silent_output(content):
         logger.info(
             f"唤醒词「{wake_word}」触发但判定并非在叫自己，保持静默（scope={scope}）"
         )
         return
 
-    hidden = memory_tools.TOOL_NAMES | super_tools.HIDDEN_TOOL_NAMES
+    hidden = (
+        memory_tools.TOOL_NAMES
+        | super_tools.HIDDEN_TOOL_NAMES
+        | render_tools.TOOL_NAMES
+    )
     sections = [
         section
         for section in build_sections(
@@ -585,27 +609,60 @@ async def handle(
         )
         if not (isinstance(section, ToolSection) and section.name in hidden)
     ]
-    receipt = await send_answer(message_id, content, sections)
-    delivery.mark_passive_reply_used(scope)
 
-    r_ids = _receipt_ids(receipt)
-    primary_id = r_ids[0] if r_ids else ""
-    alt_id = r_ids[1] if len(r_ids) > 1 else ""
-    recorder.record_self(
-        scope, name, content, bot.self_id, message_id=primary_id, ref_id=alt_id
-    )
-    if r_ids:
-        sent_refs.record(bot.self_id, *r_ids)
-        all_msgs = result.all_messages()
-        for rid in r_ids:
-            threads.save(scope, rid, all_msgs)
-
-    # 若有因被动窗口过期暂存的未交付工单，本次回复已刷新 QQ 被动窗口，立即补发
-    for b in open_bundles:
-        if not b.ticket.delivered and b.stage in {
+    pending_deliveries = [
+        b
+        for b in open_bundles
+        if not b.ticket.delivered
+        and b.stage
+        in {
             "waiting_approval",
             "waiting_answer",
             "ready_to_deliver",
             "failed",
-        }:
-            await dispatcher.try_deliver_ticket(b.ticket.id)
+        }
+    ]
+    is_qq = isinstance(bot, QQBot)
+    max_messages = chat_config.max_segments
+    if is_qq:
+        # QQ 官方单条触发消息最多被动回 5 条，有待补发工单时给它留出槽位
+        reserved = min(len(pending_deliveries), 2)
+        qq_budget = max(1, delivery.MAX_PASSIVE_REPLIES - reserved)
+        max_messages = min(max_messages, qq_budget)
+
+    send_result = await send_answer(
+        message_id,
+        content,
+        sections,
+        cards=cards,
+        is_qq=is_qq,
+        max_messages=max_messages,
+    )
+    delivery.mark_passive_reply_used(scope, count=send_result.passive_slots_used)
+
+    all_r_ids: list[str] = []
+    for item in send_result.items:
+        r_ids = _receipt_ids(item.receipt)
+        primary_id = r_ids[0] if r_ids else ""
+        alt_id = r_ids[1] if len(r_ids) > 1 else ""
+        recorder.record_self(
+            scope,
+            name,
+            item.record_text,
+            bot.self_id,
+            message_id=primary_id,
+            ref_id=alt_id,
+        )
+        for rid in r_ids:
+            if rid not in all_r_ids:
+                all_r_ids.append(rid)
+
+    if all_r_ids:
+        sent_refs.record(bot.self_id, *all_r_ids)
+        all_msgs = result.all_messages()
+        for rid in all_r_ids:
+            threads.save(scope, rid, all_msgs)
+
+    # 若有因被动窗口过期暂存的未交付工单，本次回复已刷新 QQ 被动窗口，立即补发
+    for b in pending_deliveries:
+        await dispatcher.try_deliver_ticket(b.ticket.id)

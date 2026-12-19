@@ -18,6 +18,7 @@ from markupsafe import Markup
 from nonebot_plugin_htmlrender import render_html
 
 from .render import katex_assets, markdown_css, markdown_fragment
+from .text import has_markdown_table
 from .transcript import AnswerSection, Section
 
 if TYPE_CHECKING:
@@ -25,6 +26,8 @@ if TYPE_CHECKING:
 
 WIDTH = 560
 """页面宽度（CSS 像素），聊天版式比原来的 500 稍宽一点更舒展"""
+CARD_WIDTH = 640
+"""包含宽表格的独立折叠卡片宽度（CSS 像素）"""
 
 _CSS = """
 :root {
@@ -249,6 +252,16 @@ body {
 }
 .markdown-body table { display: table; width: 100%; }
 .markdown-body table td, .markdown-body table th { word-break: break-word; }
+
+/* 独立折叠卡片头部（render_markdown 按需出图使用） */
+.card-head {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+  color: #2f343b;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.45;
+}
 """
 
 _TEMPLATE = """
@@ -341,11 +354,38 @@ _TEMPLATE = """
 """
 
 
+_CARD_TEMPLATE = """
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8">
+  <style>{{ css|safe }}</style>
+</head>
+<body>
+  <main class="chat">
+    {%- if title %}
+    <div class="card-head">{{ title }}</div>
+    {%- endif %}
+    <div class="msg"><div class="answer markdown-body">{{ body|md }}</div></div>
+  </main>
+  {{ extra|safe }}
+</body>
+</html>
+"""
+
+
 @cache
 def _template() -> jinja2.Template:
     env = jinja2.Environment(autoescape=True)
     env.filters["md"] = lambda text: Markup(markdown_fragment(text))
     return env.from_string(_TEMPLATE)
+
+
+@cache
+def _card_template() -> jinja2.Template:
+    env = jinja2.Environment(autoescape=True)
+    env.filters["md"] = lambda text: Markup(markdown_fragment(text))
+    return env.from_string(_CARD_TEMPLATE)
 
 
 def chat_html(sections: Sequence[Section]) -> str:
@@ -355,6 +395,19 @@ def chat_html(sections: Sequence[Section]) -> str:
     if extra := katex_assets(html):
         html = _template().render(
             sections=sections, css=markdown_css() + _CSS, extra=extra
+        )
+    return html
+
+
+def card_html(markdown: str, *, title: str = "") -> str:
+    """单张 Markdown 折叠卡片 → 完整 HTML 页面"""
+    css = markdown_css() + _CSS
+    html = _card_template().render(
+        title=title.strip(), body=markdown, css=css, extra=""
+    )
+    if extra := katex_assets(html):
+        html = _card_template().render(
+            title=title.strip(), body=markdown, css=css, extra=extra
         )
     return html
 
@@ -370,5 +423,25 @@ async def render_chat(
     return await render_html(
         chat_html(list(sections) or [AnswerSection(fallback)]),
         width=width,
+        device_pixel_ratio=device_pixel_ratio,
+    )
+
+
+async def render_markdown_card(
+    markdown: str,
+    *,
+    title: str = "",
+    width: int | None = None,
+    device_pixel_ratio: float = 2.0,
+) -> "RenderedImage":
+    """把单段需要复杂排版或折叠的 Markdown（表格、公式、长对照等）渲染为卡片图片。"""
+    resolved_width = (
+        width
+        if width is not None
+        else (CARD_WIDTH if has_markdown_table(markdown) else WIDTH)
+    )
+    return await render_html(
+        card_html(markdown, title=title),
+        width=resolved_width,
         device_pixel_ratio=device_pixel_ratio,
     )

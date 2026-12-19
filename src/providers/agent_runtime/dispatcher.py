@@ -43,6 +43,7 @@ from nonebot_plugin_apscheduler import scheduler
 
 from src.providers.chat_history import recorder
 from src.providers.llm.chat import render_chat
+from src.providers.llm.text import has_display_math, has_markdown_table, strip_markdown
 from src.providers.llm.transcript import AnswerSection
 from src.providers.mediawiki import get_site_config
 from src.providers.settings import on_change
@@ -714,7 +715,13 @@ class Dispatcher:
                 )
             else:  # ready_to_deliver（只读调研/核对结论）
                 body = latest.summary if latest else "任务已完成。"
-                if len(body) > 220 or "\n" in body:
+                cleaned_body = strip_markdown(body) or body
+                needs_fold = (
+                    len(cleaned_body) > 1200
+                    or has_markdown_table(body)
+                    or has_display_math(body)
+                )
+                if needs_fold:
                     try:
                         rendered = await render_chat(
                             [AnswerSection(f"### 工单 #{t.id} · {t.title}\n\n{body}")],
@@ -726,9 +733,11 @@ class Dispatcher:
                         logger.opt(exception=e).warning(
                             "工单结果渲染图片失败，改发文本"
                         )
-                        text_message = f"工单 #{t.id}（{t.title}）完成：\n{body}"
+                        text_message = (
+                            f"工单 #{t.id}（{t.title}）完成：\n{cleaned_body}"
+                        )
                 else:
-                    text_message = f"工单 #{t.id}（{t.title}）：\n{body}"
+                    text_message = f"工单 #{t.id}（{t.title}）：\n{cleaned_body}"
 
             receipt = await delivery.deliver_to_scope(
                 t.scope_id,
