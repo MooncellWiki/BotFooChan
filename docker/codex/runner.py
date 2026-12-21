@@ -70,8 +70,35 @@ def _detect_codex_version() -> str:
         return f"unavailable ({e})"
 
 
+def _detect_seraph_status() -> tuple[bool, str | None]:
+    seraph_dir = TOOLS_DIR / "seraph"
+    if not (seraph_dir / "seraph" / "__init__.py").is_file():
+        return False, None
+    rev = _read_rev(TOOLS_DIR / "seraph.rev")
+    if rev != "unknown":
+        return True, rev
+    try:
+        out = subprocess.check_output(
+            [
+                "git",
+                "-c",
+                "safe.directory=*",
+                "-C",
+                str(seraph_dir),
+                "rev-parse",
+                "--short",
+                "HEAD",
+            ],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=3,
+        ).strip()
+        return True, out or "mounted"
+    except Exception:
+        return True, "mounted"
+
+
 CODEX_VERSION = _detect_codex_version()
-SERAPH_REV = _read_rev(TOOLS_DIR / "seraph.rev")
 FGO_WIKIBOT_REV = _read_rev(TOOLS_DIR / "fgo-wikibot.rev")
 
 
@@ -152,7 +179,8 @@ def _prepare_workspace(req: RunRequest) -> tuple[Path, Path, Path, Path]:
     (SHARED_DIR / "atlas").mkdir(parents=True, exist_ok=True)
     RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
 
-    _ensure_symlink(workspace / "tools" / "seraph", TOOLS_DIR / "seraph")
+    if (TOOLS_DIR / "seraph" / "seraph" / "__init__.py").is_file():
+        _ensure_symlink(workspace / "tools" / "seraph", TOOLS_DIR / "seraph")
     _ensure_symlink(workspace / "tools" / "fgo-wikibot", TOOLS_DIR / "fgo-wikibot")
     _ensure_symlink(workspace / "shared", SHARED_DIR)
     wikibot_cfg = _rewrite_fgo_wikibot_config(workspace)
@@ -277,10 +305,12 @@ def _count_workspaces() -> int:
 
 @app.get("/health")
 async def health() -> dict[str, Any]:
+    seraph_mounted, seraph_rev = _detect_seraph_status()
     return {
         "ok": True,
         "codex_version": CODEX_VERSION,
-        "seraph_rev": SERAPH_REV,
+        "seraph_mounted": seraph_mounted,
+        "seraph_rev": seraph_rev,
         "fgo_wikibot_rev": FGO_WIKIBOT_REV,
         "active_tickets": sorted(_active_runs),
         "workspaces_count": _count_workspaces(),

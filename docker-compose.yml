@@ -37,6 +37,8 @@ services:
     volumes:
       - "./data/codex/shared:/data/shared"
       - "./data/codex/workspaces:/data/workspaces"
+      # 私有解包工具 MooncellWiki/seraph 不打入公开镜像，按需放宿主机此目录只读挂载即可启用：
+      # - "./data/codex/tools/seraph:/opt/tools/seraph:ro"
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8099/health || exit 1"]
       interval: 10s

@@ -1,17 +1,18 @@
 # syntax=docker/dockerfile:1
 
 # Codex Wiki Worker Sidecar：
-# 为 Wiki Worker 提供隔离的容器执行环境，内置 @openai/codex CLI、
-# MooncellWiki/seraph（FGO CN/JP 解包工具）、MooncellWiki/fgo-wikibot
-# （Mooncell 只读扫描/礼装翻译预演/Wiki 客户端）以及受控内网网关 CLI
-# （wiki-mw / wiki-draft / wiki-report / wiki-torappu / wiki-web）。
+# 为 Wiki Worker 提供隔离的容器执行环境，内置：
+# - @openai/codex CLI
+# - MooncellWiki/fgo-wikibot（公开仓库，仅只读/预演用途）
+# - MooncellWiki/seraph 的全部公开 Python 依赖（UnityPy / crijndael / httpx2 等）；
+#   私有 seraph 源码不打入公开镜像，运行期按需只读挂载到 /opt/tools/seraph 即可直接生效
+# - 受控内网网关 CLI（wiki-mw / wiki-draft / wiki-report / wiki-torappu / wiki-web）
 #
 # 安全边界：容器内绝不存放 MediaWiki BotPassword 凭据，也无法直接调用
 # action=edit 写主空间；所有草稿提交与最终写入均经由 BotFooChan 内网网关
 # 与确定性审批权限层完成。
 
 ARG CODEX_VERSION=latest
-ARG SERAPH_REF=""
 ARG FGO_WIKIBOT_REF=""
 
 # 1. 在 Debian Bookworm Node 镜像里把 @openai/codex 及对应架构的原生二进制装到独立目录
@@ -28,7 +29,6 @@ RUN mkdir -p /opt/codex-cli \
 #    arm64 架构下 UnityPy 需从源码编译，因此 builder 阶段带上 build-essential）
 FROM python:3.13-slim-bookworm AS python-builder
 
-ARG SERAPH_REF
 ARG FGO_WIKIBOT_REF
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -46,26 +46,33 @@ ENV PATH="/root/.local/bin:${PATH}"
 
 WORKDIR /opt/tools
 
-RUN --mount=type=secret,id=github_token,required=false \
-  if [ -s /run/secrets/github_token ]; then \
-    TOKEN="$(tr -d '\r\n' < /run/secrets/github_token)"; \
-    git config --global "url.https://x-access-token:${TOKEN}@github.com/.insteadOf" "https://github.com/"; \
-  fi \
-  && git clone --depth 1 ${SERAPH_REF:+--branch "${SERAPH_REF}"} https://github.com/MooncellWiki/seraph.git /opt/tools/seraph \
-  && git -C /opt/tools/seraph rev-parse --short HEAD > /opt/tools/seraph.rev \
-  && git clone --depth 1 ${FGO_WIKIBOT_REF:+--branch "${FGO_WIKIBOT_REF}"} https://github.com/MooncellWiki/fgo-wikibot.git /opt/tools/fgo-wikibot \
-  && git -C /opt/tools/fgo-wikibot rev-parse --short HEAD > /opt/tools/fgo-wikibot.rev \
-  && rm -f /root/.gitconfig
+RUN git clone --depth 1 ${FGO_WIKIBOT_REF:+--branch "${FGO_WIKIBOT_REF}"} \
+    https://github.com/MooncellWiki/fgo-wikibot.git /opt/tools/fgo-wikibot \
+  && git -C /opt/tools/fgo-wikibot rev-parse --short HEAD > /opt/tools/fgo-wikibot.rev
 
+# 预装 fgo-wikibot、Sidecar Runner 以及 seraph 运行期全部公共依赖
 RUN uv venv /opt/venv \
   && uv pip install --python /opt/venv/bin/python --no-cache \
-    -e /opt/tools/seraph \
     -e /opt/tools/fgo-wikibot \
-    "fastapi>=0.115.0,<1.0.0" \
-    "uvicorn[standard]>=0.34.0,<1.0.0" \
-    "httpx>=0.28.0,<1.0.0" \
+    "anyio>=4.0.0,<5.0.0" \
     "beautifulsoup4>=4.12.3,<5.0.0" \
-    "lxml>=5.3.0,<7.0.0"
+    "click>=8.1.7,<9.0.0" \
+    "crijndael>=1.0.0,<2.0.0" \
+    "fastapi>=0.115.0,<1.0.0" \
+    "httpx>=0.28.0,<1.0.0" \
+    "httpx2[http2]>=2.0.0,<3.0.0" \
+    "loguru>=0.7.0,<1.0.0" \
+    "lxml>=5.3.0,<7.0.0" \
+    "msgpack>=1.1.0,<2.0.0" \
+    "numpy>=2.2.4,<3.0.0" \
+    "pillow>=11.0.0,<13.0.0" \
+    "pycryptodome>=3.20.0,<5.0.0" \
+    "pydantic>=2.0.0,<3.0.0" \
+    "pydantic-settings>=2.0.0,<3.0.0" \
+    "tenacity>=9.0.0,<10.0.0" \
+    "unitypy==1.25.4" \
+    "uvicorn[standard]>=0.34.0,<1.0.0" \
+  && printf '/opt/tools/seraph\n' > /opt/venv/lib/python3.13/site-packages/external_tools.pth
 
 # 3. 精简运行时镜像
 FROM python:3.13-slim-bookworm
@@ -109,16 +116,16 @@ COPY runner.py /opt/codex-runner/runner.py
 COPY bin/ /opt/codex-runner/bin/
 
 # Codex CLI 默认通过 login shell (`bash -lc`) 执行命令，/etc/profile 会重置 PATH；
-# 这里既写入 /etc/profile.d/ 保证 python/python3 始终命中 /opt/venv，
-# 又把全部工具 CLI 软链到 /usr/local/bin 双重兜底。
-RUN chmod +x /opt/codex-runner/bin/wiki-* \
+# 写入 /etc/profile.d/ 保证 python/python3 始终命中 /opt/venv，并把全部 CLI 软链到 /usr/local/bin。
+# 私有 seraph 源码挂到 /opt/tools/seraph:ro 后，通过 .pth + bin/seraph 自动可用，无需写挂载目录。
+RUN chmod +x /opt/codex-runner/bin/wiki-* /opt/codex-runner/bin/seraph \
   && printf 'export VIRTUAL_ENV=/opt/venv\nexport PATH="/opt/codex-runner/bin:/opt/venv/bin:$PATH"\n' \
      > /etc/profile.d/codex-tools.sh \
-  && for bin in /opt/codex-runner/bin/wiki-* /opt/venv/bin/seraph /opt/venv/bin/wikibot /opt/venv/bin/fgo-wikibot; do \
+  && for bin in /opt/codex-runner/bin/wiki-* /opt/codex-runner/bin/seraph /opt/venv/bin/wikibot /opt/venv/bin/fgo-wikibot; do \
        ln -sf "$bin" "/usr/local/bin/$(basename "$bin")"; \
      done \
-  && mkdir -p /data/shared/seraph /data/shared/atlas /data/workspaces /run/wiki-tickets \
-  && bash -lc 'python3 -c "import fastapi, seraph, wikibot; print(\"codex sidecar deps ok\")"'
+  && mkdir -p /data/shared/seraph /data/shared/atlas /data/workspaces /run/wiki-tickets /opt/tools/seraph \
+  && bash -lc 'python3 -c "import fastapi, wikibot, UnityPy, crijndael, httpx2; print(\"codex sidecar deps ok\")"'
 
 EXPOSE 8099
 

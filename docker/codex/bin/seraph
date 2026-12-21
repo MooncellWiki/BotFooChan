@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# 宿主机只读挂载 /opt/tools/seraph 后直接执行 seraph CLI（通过 external_tools.pth 导入）
+set -euo pipefail
+
+if [ ! -f /opt/tools/seraph/seraph/__init__.py ]; then
+  echo "ERROR: /opt/tools/seraph 未挂载 seraph 源码（请将私有 seraph 仓库只读挂载到 /opt/tools/seraph）" >&2
+  exit 1
+fi
+
+# 为只读挂载的 seraph 生成轻量 dist-info 元数据，供 importlib.metadata / click --version 读取
+/opt/venv/bin/python - <<'PY' 2>/dev/null || true
+from pathlib import Path
+import tomllib
+
+pyproj = Path("/opt/tools/seraph/pyproject.toml")
+dist = Path("/opt/venv/lib/python3.13/site-packages/seraph-0.0.0.dist-info")
+if pyproj.is_file() and not (dist / "METADATA").is_file():
+    ver = tomllib.loads(pyproj.read_text("utf-8")).get("project", {}).get("version", "0.1.0")
+    dist.mkdir(parents=True, exist_ok=True)
+    (dist / "METADATA").write_text(f"Metadata-Version: 2.1\nName: seraph\nVersion: {ver}\n", "utf-8")
+PY
+
+exec /opt/venv/bin/python -m seraph "$@"

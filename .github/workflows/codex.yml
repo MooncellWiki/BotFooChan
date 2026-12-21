@@ -19,10 +19,6 @@ on:
         description: "@openai/codex npm 版本（默认 latest）"
         required: false
         default: "latest"
-      seraph_ref:
-        description: "MooncellWiki/seraph 分支或标签（留空用默认分支）"
-        required: false
-        default: ""
       fgo_wikibot_ref:
         description: "MooncellWiki/fgo-wikibot 分支或标签（留空用默认分支）"
         required: false
@@ -72,11 +68,8 @@ jobs:
         with:
           context: ./docker/codex
           platforms: ${{ matrix.platform }}
-          secrets: |
-            github_token=${{ secrets.TOOLS_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
           build-args: |
             CODEX_VERSION=${{ inputs.codex_version || 'latest' }}
-            SERAPH_REF=${{ inputs.seraph_ref || '' }}
             FGO_WIKIBOT_REF=${{ inputs.fgo_wikibot_ref || '' }}
           cache-from: type=gha,scope=codex-sidecar-${{ matrix.platform }}
           cache-to: type=gha,scope=codex-sidecar-${{ matrix.platform }},mode=max

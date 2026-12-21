@@ -73,8 +73,8 @@ wiki-report ready "最终精简结论"
 wiki-report ready --file out/report.md
 ```
 
-### 4. FGO 官方解包工具：`seraph`（`tools/seraph/`）
-用于同步与解包 **FGO 国服（CN/BGO）与日服（JP）** 官方 MasterData 与资源清单（共享缓存目录 `SERAPH_STORAGE_DIR=/data/shared/seraph`，解包主数据位于 `shared/seraph/asset/masterdata/{cn,jp}/`）：
+### 4. FGO 官方解包工具：`seraph`（若已挂载 `tools/seraph/`）
+若工作区存在 `tools/seraph/`（由宿主机只读挂载），可直接用 `seraph` 同步与解包 **FGO 国服（CN/BGO）与日服（JP）** 官方 MasterData 与资源清单（共享缓存目录 `SERAPH_STORAGE_DIR=/data/shared/seraph`，解包主数据位于 `shared/seraph/asset/masterdata/{cn,jp}/`）：
 ```bash
 seraph tasks
 seraph sync --region cn                # 或 --region jp，同步服务器版本与 AssetStorage
