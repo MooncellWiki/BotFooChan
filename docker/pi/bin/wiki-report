@@ -52,9 +52,7 @@ def main() -> None:
 
     if args.cmd == "progress":
         summary = _read_text(args.summary, args.file, "summary")
-        wc.print_json(
-            wc.post_json("reports", {"kind": "progress", "summary": summary})
-        )
+        wc.print_json(wc.post_json("reports", {"kind": "progress", "summary": summary}))
         return
 
     if args.cmd == "blocked":

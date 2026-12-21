@@ -1,4 +1,4 @@
-"""Codex 沙箱内 CLI 与 BotFooChan 受控内网网关之间的公共客户端。
+"""Pi Sidecar 容器内 CLI 与 BotFooChan 受控内网网关之间的公共客户端。
 
 从 ``WIKI_RUNTIME_FILE`` 读取当前工单的短时网关地址与单票据 Bearer Token，
 所有命令均不接触任何 MediaWiki 账号密码。

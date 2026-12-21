@@ -2,7 +2,7 @@
 
 # Wiki Worker Sidecar（基于 @mariozechner/pi-coding-agent）：
 # 为 Wiki Worker 提供隔离的容器执行环境，内置：
-# - Pi coding agent CLI（走标准 OpenAI Responses / Chat / Anthropic API，不受 Codex BYOK 限制）
+# - Pi coding agent CLI（走标准 OpenAI Responses / Chat / Anthropic API）
 # - MooncellWiki/fgo-wikibot（公开仓库，仅只读/预演用途）
 # - MooncellWiki/seraph 的全部公开 Python 依赖（UnityPy / crijndael / httpx2 等）；
 #   私有 seraph 源码不打入公开镜像，运行期按需只读挂载到 /opt/tools/seraph 即可直接生效
@@ -81,7 +81,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
   TZ=Asia/Shanghai \
   PYTHONUNBUFFERED=1 \
   VIRTUAL_ENV="/opt/venv" \
-  PATH="/opt/codex-runner/bin:/opt/venv/bin:${PATH}" \
+  PATH="/opt/pi-runner/bin:/opt/venv/bin:${PATH}" \
   PI_OFFLINE="1" \
   PI_TELEMETRY="0" \
   PI_SKIP_VERSION_CHECK="1" \
@@ -114,16 +114,16 @@ RUN ln -sf /opt/pi-cli/node_modules/.bin/pi /usr/local/bin/pi \
 COPY --from=python-builder /opt/venv /opt/venv
 COPY --from=python-builder /opt/tools /opt/tools
 
-WORKDIR /opt/codex-runner
-COPY runner.py /opt/codex-runner/runner.py
-COPY bin/ /opt/codex-runner/bin/
+WORKDIR /opt/pi-runner
+COPY runner.py /opt/pi-runner/runner.py
+COPY bin/ /opt/pi-runner/bin/
 
 # 写入 /etc/profile.d/ 保证 login shell 下 python/python3 命中 /opt/venv，
 # 并把全部工具 CLI 软链到 /usr/local/bin 双重兜底。
-RUN chmod +x /opt/codex-runner/bin/wiki-* /opt/codex-runner/bin/seraph \
-  && printf 'export VIRTUAL_ENV=/opt/venv\nexport PATH="/opt/codex-runner/bin:/opt/venv/bin:$PATH"\n' \
-     > /etc/profile.d/codex-tools.sh \
-  && for bin in /opt/codex-runner/bin/wiki-* /opt/codex-runner/bin/seraph /opt/venv/bin/wikibot /opt/venv/bin/fgo-wikibot; do \
+RUN chmod +x /opt/pi-runner/bin/wiki-* /opt/pi-runner/bin/seraph \
+  && printf 'export VIRTUAL_ENV=/opt/venv\nexport PATH="/opt/pi-runner/bin:/opt/venv/bin:$PATH"\n' \
+     > /etc/profile.d/pi-tools.sh \
+  && for bin in /opt/pi-runner/bin/wiki-* /opt/pi-runner/bin/seraph /opt/venv/bin/wikibot /opt/venv/bin/fgo-wikibot; do \
        ln -sf "$bin" "/usr/local/bin/$(basename "$bin")"; \
      done \
   && mkdir -p /data/shared/seraph /data/shared/atlas /data/workspaces /run/wiki-tickets /opt/tools/seraph \
@@ -131,4 +131,4 @@ RUN chmod +x /opt/codex-runner/bin/wiki-* /opt/codex-runner/bin/seraph \
 
 EXPOSE 8099
 
-CMD ["uvicorn", "runner:app", "--app-dir", "/opt/codex-runner", "--host", "0.0.0.0", "--port", "8099"]
+CMD ["uvicorn", "runner:app", "--app-dir", "/opt/pi-runner", "--host", "0.0.0.0", "--port", "8099"]

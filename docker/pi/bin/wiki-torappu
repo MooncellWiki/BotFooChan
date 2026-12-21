@@ -34,9 +34,7 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.cmd == "versions":
-        wc.print_json(
-            wc.post_json("torappu", {"op": "versions", "limit": args.limit})
-        )
+        wc.print_json(wc.post_json("torappu", {"op": "versions", "limit": args.limit}))
     elif args.cmd == "manifest":
         wc.print_json(
             wc.post_json(

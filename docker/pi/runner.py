@@ -3,7 +3,7 @@
 为 BotFooChan 的 SuperAgent 提供容器内隔离的 Pi Coding Agent 执行服务：
 - 仅在 Docker 内网暴露 8099 端口，业务接口支持 Bearer Token 校验；
 - 走标准 OpenAI Responses / Chat Completions / Anthropic Messages API，
-  不受 Codex BYOK 限制，支持任意自定义模型（GPT / DeepSeek / Kimi / Claude）；
+  支持任意自定义模型（GPT / DeepSeek / Kimi / Claude）；
 - 按工单在 ``/data/workspaces/ticket-{id}`` 准备独立工作区、工具软链
   （``tools/seraph``、``tools/fgo-wikibot``、``shared``）、工单专属 ``AGENTS.md``
   与隔离的 ``.pi/agent/{models,settings}.json``；
@@ -39,7 +39,7 @@ WORKSPACES_DIR = Path(os.environ.get("WORKSPACES_DIR", "/data/workspaces"))
 SHARED_DIR = Path(os.environ.get("SHARED_DIR", "/data/shared"))
 RUNTIME_DIR = Path(os.environ.get("RUNTIME_DIR", "/run/wiki-tickets"))
 TOOLS_DIR = Path(os.environ.get("TOOLS_DIR", "/opt/tools"))
-RUNNER_TOKEN = os.environ.get("CODEX_RUNNER_TOKEN", "").strip()
+RUNNER_TOKEN = os.environ.get("PI_RUNNER_TOKEN", "").strip()
 WORKSPACE_TTL_HOURS = int(os.environ.get("WORKSPACE_TTL_HOURS", "168"))
 MAX_WORKSPACES = int(os.environ.get("MAX_WORKSPACES", "60"))
 HEARTBEAT_INTERVAL_SEC = 15.0
@@ -52,8 +52,7 @@ _PI_API_MAP: dict[str, str] = {
 
 _SENSITIVE_INHERITED_VARS = frozenset(
     {
-        "CODEX_RUNNER_TOKEN",
-        "CODEX_API_KEY",
+        "PI_RUNNER_TOKEN",
         "BOTFOOCHAN_LLM_API_KEY",
         "OPENAI_API_KEY",
         "ANTHROPIC_API_KEY",
@@ -241,7 +240,7 @@ def _prepare_workspace(
     pi_sessions_dir.mkdir(parents=True, exist_ok=True)
 
     pi_api = _PI_API_MAP.get(req.api_type, "openai-responses")
-    enable_reasoning = bool(req.reasoning_effort) or pi_api == "openai-responses"
+    enable_reasoning = bool(req.thinking) or pi_api == "openai-responses"
     model_entry: dict[str, Any] = {
         "id": req.model,
         "name": req.model,
@@ -280,7 +279,7 @@ def _prepare_workspace(
         },
         "shellCommandPrefix": (
             "unset BOTFOOCHAN_LLM_API_KEY OPENAI_API_KEY "
-            "ANTHROPIC_API_KEY DEEPSEEK_API_KEY CODEX_API_KEY"
+            "ANTHROPIC_API_KEY DEEPSEEK_API_KEY"
         ),
     }
     (pi_agent_dir / "settings.json").write_text(
@@ -348,8 +347,9 @@ def _prune_old_workspaces() -> None:
 
 class RunRequest(BaseModel):
     ticket_id: int = Field(ge=1)
-    thread_id: str | None = None
+    session_id: str | None = None
     prompt: str = Field(min_length=1)
+    fresh_prompt: str | None = None
     agents_md: str = Field(min_length=1)
     model: str = Field(min_length=1)
     base_url: str = Field(min_length=1)
@@ -357,8 +357,7 @@ class RunRequest(BaseModel):
     api_type: Literal["responses", "chat", "anthropic"] = "responses"
     vision: bool = False
     proxy: str | None = None
-    web_search: bool = False
-    reasoning_effort: str | None = None
+    thinking: str | None = None
     gateway_url: str = Field(min_length=1)
     gateway_token: str = Field(min_length=1)
     default_site: str | None = None
@@ -385,7 +384,6 @@ async def health() -> dict[str, Any]:
         "ok": True,
         "harness": "pi",
         "pi_version": PI_VERSION,
-        "codex_version": PI_VERSION,
         "seraph_mounted": seraph_mounted,
         "seraph_rev": seraph_rev,
         "fgo_wikibot_rev": FGO_WIKIBOT_REV,
@@ -407,8 +405,9 @@ async def start_run(req: RunRequest) -> StreamingResponse:
         _prepare_workspace(req)
     )
 
-    session_file = _find_pi_session(pi_sessions_dir, req.thread_id)
+    session_file = _find_pi_session(pi_sessions_dir, req.session_id)
     use_resume = session_file is not None
+    effective_prompt = req.prompt if use_resume else (req.fresh_prompt or req.prompt)
 
     cmd = [
         "pi",
@@ -429,8 +428,8 @@ async def start_run(req: RunRequest) -> StreamingResponse:
         "--tools",
         "read,bash,edit,write,grep,find,ls",
     ]
-    if req.reasoning_effort:
-        cmd.extend(["--thinking", req.reasoning_effort])
+    if req.thinking:
+        cmd.extend(["--thinking", req.thinking])
     if session_file is not None:
         cmd.extend(["--session", session_file])
 
@@ -451,7 +450,7 @@ async def start_run(req: RunRequest) -> StreamingResponse:
         env["HTTPS_PROXY"] = req.proxy
         env["ALL_PROXY"] = req.proxy
         no_proxy = env.get("NO_PROXY", "")
-        internal_hosts = "nonebot,localhost,127.0.0.1,playwright,codex"
+        internal_hosts = "nonebot,localhost,127.0.0.1,playwright,pi"
         env["NO_PROXY"] = f"{no_proxy},{internal_hosts}" if no_proxy else internal_hosts
         env["no_proxy"] = env["NO_PROXY"]
 
@@ -478,7 +477,7 @@ async def start_run(req: RunRequest) -> StreamingResponse:
             if proc.stdin is None:
                 return
             try:
-                proc.stdin.write(req.prompt.encode("utf-8"))
+                proc.stdin.write(effective_prompt.encode("utf-8"))
                 await proc.stdin.drain()
                 proc.stdin.close()
                 with contextlib.suppress(Exception):

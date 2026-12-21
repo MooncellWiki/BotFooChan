@@ -23,22 +23,22 @@ services:
           memory: 512M
     restart: always
 
-  codex:
-    # 由 .github/workflows/codex.yml 构建，内置 @openai/codex、seraph、fgo-wikibot 与受控网关 CLI
-    # 本地构建: ./docker/codex/build.sh
-    image: starheart/botfoochan-codex:latest
+  pi:
+    # 由 .github/workflows/pi.yml 构建，内置 @mariozechner/pi-coding-agent、fgo-wikibot 与受控网关 CLI
+    # 本地构建: ./docker/pi/build.sh
+    image: starheart/botfoochan-pi:latest
     # 仅在 compose 内网暴露，不要 publish 到宿主机
     expose:
       - "8099"
     environment:
-      - CODEX_RUNNER_TOKEN=${CODEX_RUNNER_TOKEN:-}
+      - PI_RUNNER_TOKEN=${PI_RUNNER_TOKEN:-}
       - WORKSPACE_TTL_HOURS=168
       - MAX_WORKSPACES=40
     volumes:
-      - "./data/codex/shared:/data/shared"
-      - "./data/codex/workspaces:/data/workspaces"
+      - "./data/pi/shared:/data/shared"
+      - "./data/pi/workspaces:/data/workspaces"
       # 私有解包工具 MooncellWiki/seraph 不打入公开镜像，按需放宿主机此目录只读挂载即可启用：
-      # - "./data/codex/tools/seraph:/opt/tools/seraph:ro"
+      # - "./data/pi/tools/seraph:/opt/tools/seraph:ro"
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8099/health || exit 1"]
       interval: 10s
@@ -62,7 +62,7 @@ services:
     depends_on:
       playwright:
         condition: service_healthy
-      codex:
+      pi:
         condition: service_healthy
     environment:
       - ENVIRONMENT=prod
@@ -71,9 +71,9 @@ services:
       - PORT=${PORT:-8086}
       - SUPERUSERS=[]
       - MAX_WORKERS=1 # maximum workers
-      - CODEX_RUNNER_URL=http://codex:8099
-      - CODEX_RUNNER_TOKEN=${CODEX_RUNNER_TOKEN:-}
-      - CODEX_GATEWAY_URL=http://nonebot:8086/internal/agent-runtime
+      - PI_RUNNER_URL=http://pi:8099
+      - PI_RUNNER_TOKEN=${PI_RUNNER_TOKEN:-}
+      - PI_GATEWAY_URL=http://nonebot:8086/internal/agent-runtime
     ports:
       - "8086:${PORT:-8086}"
     volumes:

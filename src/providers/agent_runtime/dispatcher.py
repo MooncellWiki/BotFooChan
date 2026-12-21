@@ -48,8 +48,8 @@ from src.providers.llm.transcript import AnswerSection
 from src.providers.mediawiki import get_site_config
 from src.providers.settings import on_change
 
-from . import board, codex_runner, delivery, gateway, rules
-from .config import resolve_worker_endpoint, runtime_config, use_codex_backend
+from . import board, delivery, gateway, pi_runner, rules
+from .config import resolve_worker_endpoint, runtime_config, use_pi_backend
 from .diff_card import render_draft_card
 from .models import AgentTicket, AgentTicketReport
 from .pool import WorkerPool
@@ -61,7 +61,7 @@ from .worker import WorkerOutcome, build_worker_agent
 class _ActiveWorker:
     ticket_id: int
     task: asyncio.Task[None]
-    backend: Literal["codex", "pydantic_ai"] = "pydantic_ai"
+    backend: Literal["pi", "pydantic_ai"] = "pydantic_ai"
     run: AgentRun[None, str] | None = None
     pending_tells: list[str] = field(default_factory=list)
     used_reserved_slot: bool = False
@@ -212,10 +212,10 @@ class Dispatcher:
             active := self._active.get(ticket_id)
         ) is not None and not active.task.done():
             injected = f"【来自上级/管理员({actor})的补充指示】\n{text}"
-            if active.backend == "codex":
+            if active.backend == "pi":
                 active.pending_tells.append(injected)
                 active.restart_for_tell = True
-                await codex_runner.cancel_codex_ticket(ticket_id)
+                await pi_runner.cancel_pi_ticket(ticket_id)
             elif active.run is not None:
                 try:
                     active.run.enqueue(injected, priority="asap")
@@ -246,8 +246,8 @@ class Dispatcher:
         ) is not None and not active.task.done():
             active.cancel_requested = True
             active.restart_for_tell = False
-            if active.backend == "codex":
-                await codex_runner.cancel_codex_ticket(ticket_id)
+            if active.backend == "pi":
+                await pi_runner.cancel_pi_ticket(ticket_id)
             elif active.run is not None:
                 try:
                     active.run.cancel()
@@ -440,10 +440,10 @@ class Dispatcher:
                 await session.commit()
             self.events.publish("running", ticket_id)
 
-            if use_codex_backend():
+            if use_pi_backend():
                 if active is not None:
-                    active.backend = "codex"
-                await self._run_codex_worker(
+                    active.backend = "pi"
+                await self._run_pi_worker(
                     ticket=ticket,
                     endpoint=endpoint,
                     l1_index=l1_index,
@@ -670,7 +670,7 @@ class Dispatcher:
             if acquired:
                 self.pool.release(used_reserved=used_reserved)
 
-    async def _run_codex_worker(
+    async def _run_pi_worker(
         self,
         *,
         ticket: AgentTicket,
@@ -680,7 +680,7 @@ class Dispatcher:
         resume_instruction: str | None,
         active: _ActiveWorker | None,
     ) -> None:
-        """在隔离 Codex Sidecar 容器内执行票据，支持取消、超时冷续与运行中 tell。"""
+        """在隔离 Pi Sidecar 容器内执行票据，支持取消、超时冷续与运行中 tell。"""
         ticket_id = ticket.id
         outcome = WorkerOutcome()
 
@@ -692,7 +692,7 @@ class Dispatcher:
             fresh_parts.append(f"【补充/修改要求】\n{resume_instruction}")
         fresh_prompt = "\n\n".join(fresh_parts)
 
-        if ticket.codex_thread_id:
+        if ticket.pi_session_id:
             turn_prompt = (
                 f"【接续/修改要求】\n{resume_instruction}"
                 if resume_instruction
@@ -709,12 +709,12 @@ class Dispatcher:
         step_cursor = ticket.worker_step_cursor
         final_output_text = ""
 
-        async def _on_thread_started(tid: str) -> None:
-            ticket.codex_thread_id = tid
+        async def _on_session_started(sid: str) -> None:
+            ticket.pi_session_id = sid
             async with get_session() as session:
                 db_t = await session.get(AgentTicket, ticket_id)
                 if db_t is not None:
-                    db_t.codex_thread_id = tid
+                    db_t.pi_session_id = sid
                     await session.commit()
 
         async def _on_step(
@@ -739,12 +739,12 @@ class Dispatcher:
                     injected = "\n\n".join(active.pending_tells)
                     active.pending_tells.clear()
                     active.restart_for_tell = False
-                    if ticket.codex_thread_id:
+                    if ticket.pi_session_id:
                         turn_prompt = injected
                     else:
                         turn_prompt = f"{turn_prompt}\n\n{injected}"
 
-                res = await codex_runner.run_codex_ticket(
+                res = await pi_runner.run_pi_ticket(
                     ticket=ticket,
                     endpoint=endpoint,
                     prompt=turn_prompt,
@@ -754,17 +754,17 @@ class Dispatcher:
                     outcome=outcome,
                     initial_trace=trace,
                     initial_step_cursor=step_cursor,
-                    on_thread_started=_on_thread_started,
+                    on_session_started=_on_session_started,
                     on_step=_on_step,
                 )
                 trace = res.trace
                 step_cursor = res.step_cursor
-                if res.thread_id:
-                    ticket.codex_thread_id = res.thread_id
+                if res.session_id:
+                    ticket.pi_session_id = res.session_id
                 if res.final_output:
                     final_output_text = res.final_output
 
-                # 运行中收到 tell 注入：若未被用户显式取消，立刻用同一 thread_id 续跑
+                # 运行中收到 tell 注入：若未被用户显式取消，立刻用同一 session_id 续跑
                 if (
                     active is not None
                     and active.pending_tells
@@ -787,24 +787,24 @@ class Dispatcher:
                             db_t.assignment = "ended"
                             db_t.stalled = False
                             db_t.worker_trace = trace
-                            if res.thread_id:
-                                db_t.codex_thread_id = res.thread_id
+                            if res.session_id:
+                                db_t.pi_session_id = res.session_id
                             db_t.revision += 1
                             await session.commit()
                     self.events.publish("cancelled", ticket_id)
                     return
 
                 if res.timed_out:
-                    logger.warning(f"工单 #{ticket_id} Codex 容器执行超时")
+                    logger.warning(f"工单 #{ticket_id} Pi 容器执行超时")
                     await board.add_report(
                         ticket_id,
                         kind="blocked",
                         summary=(
-                            f"Codex 单轮超时（{runtime_config.codex_run_timeout}s），"
-                            "已保留容器工作区文件与会话线程。"
+                            f"Pi 容器单轮超时（{runtime_config.pi_run_timeout}s），"
+                            "已保留容器工作区文件与会话上下文。"
                         ),
                         question=(
-                            "是否继续推进（回复「继续」或 retry 可续跑原线程），"
+                            "是否继续推进（回复「继续」或 retry 可续跑原会话），"
                             "还是先看当前进展？"
                         ),
                         outcome="blocked",
@@ -816,8 +816,8 @@ class Dispatcher:
                             db_t.assignment = "idle"
                             db_t.stalled = False
                             db_t.worker_trace = trace
-                            if res.thread_id:
-                                db_t.codex_thread_id = res.thread_id
+                            if res.session_id:
+                                db_t.pi_session_id = res.session_id
                             db_t.revision += 1
                             await session.commit()
                     self.events.publish("blocked", ticket_id)
@@ -825,7 +825,9 @@ class Dispatcher:
                     return
 
                 if res.error:
-                    logger.error(f"工单 #{ticket_id} 容器 Worker 执行失败：{res.error}")
+                    logger.error(
+                        f"工单 #{ticket_id} Pi 容器 Worker 执行失败：{res.error}"
+                    )
                     await board.add_report(
                         ticket_id,
                         kind="failed",
@@ -839,8 +841,8 @@ class Dispatcher:
                             db_t.assignment = "idle"
                             db_t.stalled = False
                             db_t.worker_trace = trace
-                            if res.thread_id:
-                                db_t.codex_thread_id = res.thread_id
+                            if res.session_id:
+                                db_t.pi_session_id = res.session_id
                             db_t.revision += 1
                             await session.commit()
                     self.events.publish("failed", ticket_id)
@@ -849,14 +851,14 @@ class Dispatcher:
 
                 break
         except asyncio.CancelledError:
-            await codex_runner.cancel_codex_ticket(ticket_id)
+            await pi_runner.cancel_pi_ticket(ticket_id)
             raise
         except Exception as e:
-            logger.opt(exception=e).error(f"工单 #{ticket_id} Codex 调度异常")
+            logger.opt(exception=e).error(f"工单 #{ticket_id} Pi 容器调度异常")
             await board.add_report(
                 ticket_id,
                 kind="failed",
-                summary=f"Codex 容器调度异常：{type(e).__name__}: {e}",
+                summary=f"Pi 容器调度异常：{type(e).__name__}: {e}",
                 outcome="failed",
                 mark_undelivered=True,
             )
@@ -894,8 +896,8 @@ class Dispatcher:
                 db_t.assignment = "idle"
                 db_t.stalled = False
                 db_t.worker_trace = trace
-                if ticket.codex_thread_id:
-                    db_t.codex_thread_id = ticket.codex_thread_id
+                if ticket.pi_session_id:
+                    db_t.pi_session_id = ticket.pi_session_id
                 if outcome.submitted_draft_ids and db_t.outcome != "blocked":
                     db_t.outcome = "waiting_approval"
                 elif outcome.reported_blocked_question:

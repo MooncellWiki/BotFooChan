@@ -437,7 +437,7 @@ class MediaWikiClient:
     ) -> dict[str, Any]:
         """受控只读 MediaWiki API 代理（白名单 action，自动复用机器人登录态）。
 
-        供 Codex 沙箱内 ``wiki-mw api`` 使用：放行 ``query / parse / compare /
+        供 Pi 沙箱内 ``wiki-mw api`` 使用：放行 ``query / parse / compare /
         expandtemplates / ask`` 等只读查询，同时硬性拒绝任何写接口与 token 探测。
         """
         act = action.strip().lower()

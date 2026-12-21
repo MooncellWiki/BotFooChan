@@ -1,4 +1,4 @@
-"""SuperAgent 编排内核 Provider（票据板、WorkerPool、Codex 容器与审批层）。"""
+"""SuperAgent 编排内核 Provider（票据板、WorkerPool、Pi 容器与审批层）。"""
 
 from nonebot import require
 
@@ -8,13 +8,13 @@ require("nonebot_plugin_alconna")
 require("nonebot_plugin_htmlrender")
 
 from . import board as board
-from . import codex_runner as codex_runner
 from . import config as config
 from . import delivery as delivery
 from . import diff_card as diff_card
 from . import gateway as gateway
 from . import models as models
 from . import permissions as permissions
+from . import pi_runner as pi_runner
 from . import pool as pool
 from . import rules as rules
 from . import stage as stage

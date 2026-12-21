@@ -123,8 +123,8 @@ class AgentTicket(Model):
     stalled: Mapped[bool] = mapped_column(Boolean, default=False)
     worker_messages_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     """pydantic-ai ModelMessagesTypeAdapter 序列化历史，用于 cancel/blocked 后冷续"""
-    codex_thread_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    """Codex CLI 会话线程 ID，用于 ``codex exec resume`` 冷续原工作区上下文"""
+    pi_session_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    """Pi Sidecar 会话 ID，用于 ``pi --session`` 冷续原工作区上下文"""
     worker_trace: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     """Worker 最近的工具调用轨迹（供 Super peek 与 WebUI 展示）"""
     ended_reason: Mapped[str | None] = mapped_column(Text, nullable=True)

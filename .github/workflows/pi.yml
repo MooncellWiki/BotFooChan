@@ -1,18 +1,18 @@
-name: Codex Wiki Sidecar
+name: Pi Wiki Sidecar
 
 on:
   push:
     branches:
       - "main"
     paths:
-      - "docker/codex/**"
-      - ".github/workflows/codex.yml"
+      - "docker/pi/**"
+      - ".github/workflows/pi.yml"
   pull_request:
     branches:
       - "main"
     paths:
-      - "docker/codex/**"
-      - ".github/workflows/codex.yml"
+      - "docker/pi/**"
+      - ".github/workflows/pi.yml"
   workflow_dispatch:
     inputs:
       pi_version:
@@ -25,11 +25,11 @@ on:
         default: ""
 
 concurrency:
-  group: codex-sidecar-${{ github.ref }}
+  group: pi-sidecar-${{ github.ref }}
   cancel-in-progress: true
 
 env:
-  IMAGE: starheart/botfoochan-codex
+  IMAGE: starheart/botfoochan-pi
 
 jobs:
   build:
@@ -66,13 +66,13 @@ jobs:
         uses: docker/build-push-action@v7
         id: build
         with:
-          context: ./docker/codex
+          context: ./docker/pi
           platforms: ${{ matrix.platform }}
           build-args: |
             PI_VERSION=${{ inputs.pi_version || 'latest' }}
             FGO_WIKIBOT_REF=${{ inputs.fgo_wikibot_ref || '' }}
-          cache-from: type=gha,scope=codex-sidecar-${{ matrix.platform }}
-          cache-to: type=gha,scope=codex-sidecar-${{ matrix.platform }},mode=max
+          cache-from: type=gha,scope=pi-sidecar-${{ matrix.platform }}
+          cache-to: type=gha,scope=pi-sidecar-${{ matrix.platform }},mode=max
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=${{ github.event_name != 'pull_request' }}
 
       - name: Export digest
@@ -84,7 +84,7 @@ jobs:
       - name: Upload digest
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.platform-artifact }}-codex-digests
+          name: ${{ matrix.platform-artifact }}-pi-digests
           path: /tmp/digests/*
           if-no-files-found: error
           retention-days: 1
@@ -107,12 +107,12 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           path: /tmp/artifacts
-          pattern: "*-codex-digests"
+          pattern: "*-pi-digests"
 
       - name: Copy digests
         run: |
           mkdir -p /tmp/digests
-          cp /tmp/artifacts/*-codex-digests/* /tmp/digests
+          cp /tmp/artifacts/*-pi-digests/* /tmp/digests
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -133,7 +133,7 @@ jobs:
       - name: Create manifest list and push
         working-directory: /tmp/digests
         run: |
-          GHCR="ghcr.io/${{ github.repository }}-codex"
+          GHCR="ghcr.io/${{ github.repository }}-pi"
           GHCR="${GHCR,,}"
           SHORT_SHA="${GITHUB_SHA::12}"
           docker buildx imagetools create \

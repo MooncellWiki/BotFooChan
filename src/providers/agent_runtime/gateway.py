@@ -1,8 +1,8 @@
-"""供 Codex 容器内 CLI 回调的受控内网网关（挂载在 ``/internal/agent-runtime``）。
+"""供 Pi 容器内 CLI 回调的受控内网网关（挂载在 ``/internal/agent-runtime``）。
 
 安全设计（Fail-Closed）：
 - 所有端点均要求携带当前运行中票据的一次性 256-bit Bearer Token；
-  Token 仅存内存，单轮 Codex 结束后立即吊销，且严格绑定单张 ``ticket_id``；
+  Token 仅存内存，单轮 Pi 执行结束后立即吊销，且严格绑定单张 ``ticket_id``；
 - MediaWiki 凭据永不离开 BotFooChan 主进程，容器仅能调用只读白名单代理与
   ``drafts`` / ``reports`` 接口，物理上无法绕过审批直写主空间。
 """
@@ -435,7 +435,7 @@ def build_gateway_app() -> FastAPI:
         if draft.id not in session.outcome.submitted_draft_ids:
             session.outcome.submitted_draft_ids.append(draft.id)
         logger.info(
-            f"Codex Worker 提交草稿 #{draft.id}（票据 #{session.ticket_id}）："
+            f"Pi Worker 提交草稿 #{draft.id}（票据 #{session.ticket_id}）："
             f"[{s}] {draft.page_title} "
             f"+{draft.added_lines}/-{draft.removed_lines} parse_ok={draft.parse_ok}"
         )

@@ -2,7 +2,9 @@
 """Wiki 草稿提交、撤回与查看 CLI（经 BotFooChan 内部网关，绝不直写主空间）。
 
 常用命令：
-  wiki-draft submit --title "耀星哈桑" --file pages/yaoxing.wiki --summary "补全灵衣序号140" [--base-rev 554517] [--expect-added 1] [--expect-removed 0] [--no-sandbox]
+  wiki-draft submit --title "耀星哈桑" --file pages/yaoxing.wiki \
+    --summary "补全灵衣序号140" [--base-rev 554517] \
+    [--expect-added 1] [--expect-removed 0] [--no-sandbox]
   wiki-draft withdraw <draft_id> [--reason "发现多余改动"]
   wiki-draft list
 """
@@ -20,7 +22,9 @@ import _wiki_client as wc
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="wiki-draft",
-        description="向当前工单提交、查询或撤回 Wiki 编辑草稿（需管理员审批后才写入主空间）",
+        description=(
+            "向当前工单提交、查询或撤回 Wiki 编辑草稿（需管理员审批后才写入主空间）"
+        ),
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
