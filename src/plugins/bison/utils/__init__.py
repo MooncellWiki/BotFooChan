@@ -15,8 +15,11 @@ from .context import ProcessContext as ProcessContext
 from .http import http_client as http_client
 from .image import capture_html as capture_html
 from .image import is_pics_mergable as is_pics_mergable
+from .image import merge_uni_images_to_grid as merge_uni_images_to_grid
 from .image import pic_merge as pic_merge
 from .image import pic_url_to_image as pic_url_to_image
+from .image import render_pic_grid as render_pic_grid
+from .image import suppress_pic_merge as suppress_pic_merge
 from .image import text_to_image as text_to_image
 from .image import to_image as to_image
 from .site import ClientManager as ClientManager

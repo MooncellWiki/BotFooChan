@@ -2,14 +2,19 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from nonebot.log import logger
-from nonebot_plugin_alconna.uniseg import SerializeFailed
+from nonebot_plugin_alconna.uniseg import SerializeFailed, SupportScope
 from nonebot_plugin_apscheduler import scheduler
 
 from src.plugins.bison.config import config
 from src.plugins.bison.platform import platform_manager
 from src.plugins.bison.send import send_msgs
 from src.plugins.bison.types import SubUnit, Target
-from src.plugins.bison.utils import ClientManager, ProcessContext, Site
+from src.plugins.bison.utils import (
+    ClientManager,
+    ProcessContext,
+    Site,
+    suppress_pic_merge,
+)
 from src.plugins.bison.utils.site import SkipRequestException
 
 
@@ -155,10 +160,12 @@ class Scheduler:
             for send_post in send_list:
                 logger.info(f"send to {user}: {send_post}")
                 try:
-                    await send_msgs(
-                        user,
-                        await send_post.generate_messages(),
-                    )
+                    if user.scope == SupportScope.qq_api:
+                        with suppress_pic_merge():
+                            msgs = await send_post.generate_messages()
+                    else:
+                        msgs = await send_post.generate_messages()
+                    await send_msgs(user, msgs)
                 except SerializeFailed:
                     logger.warning("no bot connected")
 
