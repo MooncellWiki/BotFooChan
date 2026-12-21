@@ -23,6 +23,34 @@ services:
           memory: 512M
     restart: always
 
+  codex:
+    # 由 .github/workflows/codex.yml 构建，内置 @openai/codex、seraph、fgo-wikibot 与受控网关 CLI
+    # 本地构建: ./docker/codex/build.sh
+    image: starheart/botfoochan-codex:latest
+    # 仅在 compose 内网暴露，不要 publish 到宿主机
+    expose:
+      - "8099"
+    environment:
+      - CODEX_RUNNER_TOKEN=${CODEX_RUNNER_TOKEN:-}
+      - WORKSPACE_TTL_HOURS=168
+      - MAX_WORKSPACES=40
+    volumes:
+      - "./data/codex/shared:/data/shared"
+      - "./data/codex/workspaces:/data/workspaces"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8099/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+        reservations:
+          memory: 128M
+    restart: always
+
   nonebot:
     image: starheart/botfoochan:latest
     # 只写服务名只会等容器「启动」，不等 run-server 真正可连，所以要等 healthcheck。
@@ -32,6 +60,8 @@ services:
     depends_on:
       playwright:
         condition: service_healthy
+      codex:
+        condition: service_healthy
     environment:
       - ENVIRONMENT=prod
       - LOG_LEVEL=INFO
@@ -39,6 +69,9 @@ services:
       - PORT=${PORT:-8086}
       - SUPERUSERS=[]
       - MAX_WORKERS=1 # maximum workers
+      - CODEX_RUNNER_URL=http://codex:8099
+      - CODEX_RUNNER_TOKEN=${CODEX_RUNNER_TOKEN:-}
+      - CODEX_GATEWAY_URL=http://nonebot:8086/internal/agent-runtime
     ports:
       - "8086:${PORT:-8086}"
     volumes:

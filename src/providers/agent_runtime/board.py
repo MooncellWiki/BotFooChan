@@ -320,14 +320,38 @@ async def create_draft(
     proposed_text: str,
     edit_summary: str,
     save_to_sandbox: bool | None = None,
+    expected_base_rev_id: int | None = None,
+    expect_added: int | None = None,
+    expect_removed: int | None = None,
+    max_removed: int | None = None,
 ) -> AgentTicketDraft:
     """为票据生成带基线版本号、Unified Diff 与 action=parse 校验的草稿。"""
     site_key = resolve_site_key(site)
     client = get_client(site_key)
     page = await client.get_page(page_title)
+    if expected_base_rev_id is not None and page.rev_id != expected_base_rev_id:
+        raise ValueError(
+            f"页面基线已变化：期望 rev_id={expected_base_rev_id}，"
+            f"线上当前为 {page.rev_id}，请重新拉取源码后再改。"
+        )
     diff_text, added, removed = compute_unified_diff(
         page.content, proposed_text, page.title
     )
+    if expect_added is not None and added != expect_added:
+        raise ValueError(
+            f"新增行数不符预期：期望 +{expect_added}，"
+            f"实际 +{added}/-{removed}，已拒绝建稿。"
+        )
+    if expect_removed is not None and removed != expect_removed:
+        raise ValueError(
+            f"删除行数不符预期：期望 -{expect_removed}，"
+            f"实际 +{added}/-{removed}，已拒绝建稿。"
+        )
+    if max_removed is not None and removed > max_removed:
+        raise ValueError(
+            f"删除行数超过上限（max_removed={max_removed}）："
+            f"实际 +{added}/-{removed}，已拒绝建稿。"
+        )
     parse = await client.parse_wikitext(page.title, proposed_text)
 
     sandbox_title: str | None = None
@@ -424,6 +448,52 @@ async def create_draft(
         ticket.outcome = "waiting_approval"
         ticket.delivered = False
         ticket.revision += 1
+        await session.commit()
+        await session.refresh(draft)
+        return draft
+
+
+async def withdraw_draft(
+    ticket_id: int,
+    draft_id: int,
+    *,
+    reason: str = "",
+    actor: str = "worker",
+) -> AgentTicketDraft:
+    """由 Worker 主动撤回本票据上尚未提交的错误草稿（避免脏草稿留在待审区）。"""
+    async with get_session() as session:
+        draft = await session.get(AgentTicketDraft, draft_id)
+        if draft is None or draft.ticket_id != ticket_id:
+            raise LookupError(f"票据 #{ticket_id} 下不存在草稿 #{draft_id}")
+        if draft.status not in {"pending", "conflict"}:
+            raise ValueError(f"草稿 #{draft_id} 当前状态为 {draft.status}，无法撤回")
+        draft.status = "withdrawn"
+
+        ticket = await session.get(AgentTicket, ticket_id)
+        if ticket is not None:
+            session.add(
+                AgentTicketReport(
+                    ticket_id=ticket_id,
+                    kind="note",
+                    actor=actor,
+                    summary=(
+                        f"已撤回草稿 #{draft.id}（[{draft.site}] {draft.page_title}）"
+                        + (f"：{reason}" if reason.strip() else "")
+                    ),
+                )
+            )
+            remaining = (
+                await session.scalars(
+                    select(AgentTicketDraft).where(
+                        AgentTicketDraft.ticket_id == ticket_id,
+                        AgentTicketDraft.id != draft.id,
+                        AgentTicketDraft.status.in_(["pending", "conflict"]),
+                    )
+                )
+            ).all()
+            if not remaining and ticket.outcome == "waiting_approval":
+                ticket.outcome = None
+            ticket.revision += 1
         await session.commit()
         await session.refresh(draft)
         return draft

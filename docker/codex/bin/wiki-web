@@ -1,0 +1,54 @@
+#!/opt/venv/bin/python
+"""借助 BotFooChan 的远程 Playwright 浏览器或 PDF 提取器读取网页/公告正文。
+
+普通 HTTP/JSON/导出文件请直接用 curl 或 python；遇到必须 JS 渲染的 SPA 页面
+或 PDF 公告时可使用本命令。
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _wiki_client as wc
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        prog="wiki-web",
+        description="提取需要浏览器渲染的网页或 PDF 公告纯文本（走 BotFooChan Playwright）",
+    )
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_fetch = sub.add_parser("fetch", help="抓取网页或 PDF 文本正文")
+    p_fetch.add_argument("url")
+    p_fetch.add_argument("--browser", action="store_true", help="强制用远程 Playwright 渲染")
+    p_fetch.add_argument("--pdf", action="store_true", help="按 PDF 下载提取文本")
+    p_fetch.add_argument("--max-chars", type=int, default=40000)
+    p_fetch.add_argument("-o", "--output", default=None, help="写入本地文件")
+
+    args = parser.parse_args()
+    data = wc.post_json(
+        "web/fetch",
+        {
+            "url": args.url,
+            "use_browser": args.browser,
+            "is_pdf": args.pdf,
+            "max_chars": args.max_chars,
+        },
+        timeout=90.0,
+    )
+    text = str(data.get("text", ""))
+    if args.output:
+        out = Path(args.output)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+        wc.print_json({"url": args.url, "saved_to": str(out), "chars": len(text)})
+    else:
+        sys.stdout.write(text + ("\n" if text and not text.endswith("\n") else ""))
+
+
+if __name__ == "__main__":
+    main()

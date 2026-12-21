@@ -16,7 +16,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 import json
-from typing import Any
+from typing import Any, Literal
 
 from nonebot import get_driver, logger, require
 from nonebot_plugin_orm import get_session
@@ -48,22 +48,25 @@ from src.providers.llm.transcript import AnswerSection
 from src.providers.mediawiki import get_site_config
 from src.providers.settings import on_change
 
-from . import board, delivery, rules
-from .config import resolve_worker_endpoint, runtime_config
+from . import board, codex_runner, delivery, gateway, rules
+from .config import resolve_worker_endpoint, runtime_config, use_codex_backend
 from .diff_card import render_draft_card
 from .models import AgentTicket, AgentTicketReport
 from .pool import WorkerPool
 from .stage import STAGE_LABELS
-from .worker import build_worker_agent
+from .worker import WorkerOutcome, build_worker_agent
 
 
 @dataclass
 class _ActiveWorker:
     ticket_id: int
     task: asyncio.Task[None]
+    backend: Literal["codex", "pydantic_ai"] = "pydantic_ai"
     run: AgentRun[None, str] | None = None
     pending_tells: list[str] = field(default_factory=list)
     used_reserved_slot: bool = False
+    cancel_requested: bool = False
+    restart_for_tell: bool = False
 
 
 class TicketEventBus:
@@ -209,7 +212,11 @@ class Dispatcher:
             active := self._active.get(ticket_id)
         ) is not None and not active.task.done():
             injected = f"【来自上级/管理员({actor})的补充指示】\n{text}"
-            if active.run is not None:
+            if active.backend == "codex":
+                active.pending_tells.append(injected)
+                active.restart_for_tell = True
+                await codex_runner.cancel_codex_ticket(ticket_id)
+            elif active.run is not None:
                 try:
                     active.run.enqueue(injected, priority="asap")
                 except Exception:
@@ -237,7 +244,11 @@ class Dispatcher:
         if (
             active := self._active.get(ticket_id)
         ) is not None and not active.task.done():
-            if active.run is not None:
+            active.cancel_requested = True
+            active.restart_for_tell = False
+            if active.backend == "codex":
+                await codex_runner.cancel_codex_ticket(ticket_id)
+            elif active.run is not None:
                 try:
                     active.run.cancel()
                 except Exception:
@@ -415,15 +426,7 @@ class Dispatcher:
 
             workspace = await board.get_workspace(ticket.scope_id)
             l1_index = await rules.format_l1_index(ticket.site)
-            worker_agent, outcome = build_worker_agent(
-                endpoint,
-                ticket_id=ticket_id,
-                default_site=ticket.site,
-                l1_rules_index=l1_index,
-                workspace_extra_instructions=workspace.extra_instructions
-                if workspace
-                else "",
-            )
+            extra_instructions = workspace.extra_instructions if workspace else ""
 
             # 标记开始运行
             async with get_session() as session:
@@ -436,6 +439,27 @@ class Dispatcher:
                 db_t.revision += 1
                 await session.commit()
             self.events.publish("running", ticket_id)
+
+            if use_codex_backend():
+                if active is not None:
+                    active.backend = "codex"
+                await self._run_codex_worker(
+                    ticket=ticket,
+                    endpoint=endpoint,
+                    l1_index=l1_index,
+                    workspace_extra_instructions=extra_instructions,
+                    resume_instruction=resume_instruction,
+                    active=active,
+                )
+                return
+
+            worker_agent, outcome = build_worker_agent(
+                endpoint,
+                ticket_id=ticket_id,
+                default_site=ticket.site,
+                l1_rules_index=l1_index,
+                workspace_extra_instructions=extra_instructions,
+            )
 
             history: list[ModelMessage] | None = None
             if ticket.worker_messages_json:
@@ -472,6 +496,7 @@ class Dispatcher:
             trace = list(ticket.worker_trace[-20:])
             step_cursor = ticket.worker_step_cursor
             final_messages_json: str | None = None
+            last_messages_json: str | None = None
             final_output_text = ""
 
             try:
@@ -500,6 +525,9 @@ class Dispatcher:
                                 step_entries = _extract_step_trace(node)
                                 if step_entries:
                                     trace = (trace + step_entries)[-30:]
+                                last_messages_json = run.all_messages_json().decode(
+                                    "utf-8"
+                                )
                                 async with get_session() as session:
                                     db_t = await session.get(AgentTicket, ticket_id)
                                     if db_t is not None:
@@ -568,8 +596,9 @@ class Dispatcher:
                         db_t.assignment = "idle"
                         db_t.stalled = False
                         db_t.worker_trace = trace
-                        if final_messages_json:
-                            db_t.worker_messages_json = final_messages_json
+                        saved_json = final_messages_json or last_messages_json
+                        if saved_json:
+                            db_t.worker_messages_json = saved_json
                         db_t.revision += 1
                         await session.commit()
                 self.events.publish("blocked", ticket_id)
@@ -590,6 +619,8 @@ class Dispatcher:
                         db_t.assignment = "idle"
                         db_t.stalled = False
                         db_t.worker_trace = trace
+                        if last_messages_json:
+                            db_t.worker_messages_json = last_messages_json
                         db_t.revision += 1
                         await session.commit()
                 self.events.publish("failed", ticket_id)
@@ -638,6 +669,245 @@ class Dispatcher:
             self._active.pop(ticket_id, None)
             if acquired:
                 self.pool.release(used_reserved=used_reserved)
+
+    async def _run_codex_worker(
+        self,
+        *,
+        ticket: AgentTicket,
+        endpoint: Any,
+        l1_index: str,
+        workspace_extra_instructions: str,
+        resume_instruction: str | None,
+        active: _ActiveWorker | None,
+    ) -> None:
+        """在隔离 Codex Sidecar 容器内执行票据，支持取消、超时冷续与运行中 tell。"""
+        ticket_id = ticket.id
+        outcome = WorkerOutcome()
+
+        fresh_parts = [f"【任务目标】\n{ticket.goal}"]
+        if ticket.context_text:
+            fresh_parts.append(f"【群聊上下文】\n{ticket.context_text}")
+        fresh_parts.append(f"【发起人】{ticket.requester_name}({ticket.requester_id})")
+        if resume_instruction:
+            fresh_parts.append(f"【补充/修改要求】\n{resume_instruction}")
+        fresh_prompt = "\n\n".join(fresh_parts)
+
+        if ticket.codex_thread_id:
+            turn_prompt = (
+                f"【接续/修改要求】\n{resume_instruction}"
+                if resume_instruction
+                else (
+                    "请继续完成该票据尚未完成的工作；若发生编辑冲突，请先用 "
+                    "wiki-mw get 重新拉取页面最新源码并基于最新版重新生成局部改动，"
+                    "再调用 wiki-draft submit。"
+                )
+            )
+        else:
+            turn_prompt = fresh_prompt
+
+        trace = list(ticket.worker_trace[-25:])
+        step_cursor = ticket.worker_step_cursor
+        final_output_text = ""
+
+        async def _on_thread_started(tid: str) -> None:
+            ticket.codex_thread_id = tid
+            async with get_session() as session:
+                db_t = await session.get(AgentTicket, ticket_id)
+                if db_t is not None:
+                    db_t.codex_thread_id = tid
+                    await session.commit()
+
+        async def _on_step(
+            updated_trace: list[dict[str, Any]], updated_cursor: int
+        ) -> None:
+            nonlocal trace, step_cursor
+            trace = updated_trace
+            step_cursor = updated_cursor
+            async with get_session() as session:
+                db_t = await session.get(AgentTicket, ticket_id)
+                if db_t is not None:
+                    db_t.worker_step_cursor = step_cursor
+                    db_t.last_step_at = datetime.now(UTC)
+                    db_t.stalled = False
+                    db_t.worker_trace = trace
+                    await session.commit()
+            self.events.publish("step", ticket_id)
+
+        try:
+            while True:
+                if active is not None and active.pending_tells:
+                    injected = "\n\n".join(active.pending_tells)
+                    active.pending_tells.clear()
+                    active.restart_for_tell = False
+                    if ticket.codex_thread_id:
+                        turn_prompt = injected
+                    else:
+                        turn_prompt = f"{turn_prompt}\n\n{injected}"
+
+                res = await codex_runner.run_codex_ticket(
+                    ticket=ticket,
+                    endpoint=endpoint,
+                    prompt=turn_prompt,
+                    fresh_fallback_prompt=fresh_prompt,
+                    l1_rules_index=l1_index,
+                    workspace_extra_instructions=workspace_extra_instructions,
+                    outcome=outcome,
+                    initial_trace=trace,
+                    initial_step_cursor=step_cursor,
+                    on_thread_started=_on_thread_started,
+                    on_step=_on_step,
+                )
+                trace = res.trace
+                step_cursor = res.step_cursor
+                if res.thread_id:
+                    ticket.codex_thread_id = res.thread_id
+                if res.final_output:
+                    final_output_text = res.final_output
+
+                # 运行中收到 tell 注入：若未被用户显式取消，立刻用同一 thread_id 续跑
+                if (
+                    active is not None
+                    and active.pending_tells
+                    and not active.cancel_requested
+                ):
+                    active.restart_for_tell = False
+                    injected = "\n\n".join(active.pending_tells)
+                    active.pending_tells.clear()
+                    turn_prompt = injected
+                    fresh_prompt = f"{fresh_prompt}\n\n{injected}"
+                    outcome.reported_ready = None
+                    outcome.reported_blocked_summary = None
+                    outcome.reported_blocked_question = None
+                    continue
+
+                if res.cancelled or (active is not None and active.cancel_requested):
+                    async with get_session() as session:
+                        db_t = await session.get(AgentTicket, ticket_id)
+                        if db_t is not None:
+                            db_t.assignment = "ended"
+                            db_t.stalled = False
+                            db_t.worker_trace = trace
+                            if res.thread_id:
+                                db_t.codex_thread_id = res.thread_id
+                            db_t.revision += 1
+                            await session.commit()
+                    self.events.publish("cancelled", ticket_id)
+                    return
+
+                if res.timed_out:
+                    logger.warning(f"工单 #{ticket_id} Codex 容器执行超时")
+                    await board.add_report(
+                        ticket_id,
+                        kind="blocked",
+                        summary=(
+                            f"Codex 单轮超时（{runtime_config.codex_run_timeout}s），"
+                            "已保留容器工作区文件与会话线程。"
+                        ),
+                        question=(
+                            "是否继续推进（回复「继续」或 retry 可续跑原线程），"
+                            "还是先看当前进展？"
+                        ),
+                        outcome="blocked",
+                        mark_undelivered=True,
+                    )
+                    async with get_session() as session:
+                        db_t = await session.get(AgentTicket, ticket_id)
+                        if db_t is not None:
+                            db_t.assignment = "idle"
+                            db_t.stalled = False
+                            db_t.worker_trace = trace
+                            if res.thread_id:
+                                db_t.codex_thread_id = res.thread_id
+                            db_t.revision += 1
+                            await session.commit()
+                    self.events.publish("blocked", ticket_id)
+                    await self.try_deliver_ticket(ticket_id)
+                    return
+
+                if res.error:
+                    logger.error(f"工单 #{ticket_id} Codex 执行失败：{res.error}")
+                    await board.add_report(
+                        ticket_id,
+                        kind="failed",
+                        summary=f"Codex 执行出错：{res.error}",
+                        outcome="failed",
+                        mark_undelivered=True,
+                    )
+                    async with get_session() as session:
+                        db_t = await session.get(AgentTicket, ticket_id)
+                        if db_t is not None:
+                            db_t.assignment = "idle"
+                            db_t.stalled = False
+                            db_t.worker_trace = trace
+                            if res.thread_id:
+                                db_t.codex_thread_id = res.thread_id
+                            db_t.revision += 1
+                            await session.commit()
+                    self.events.publish("failed", ticket_id)
+                    await self.try_deliver_ticket(ticket_id)
+                    return
+
+                break
+        except asyncio.CancelledError:
+            await codex_runner.cancel_codex_ticket(ticket_id)
+            raise
+        except Exception as e:
+            logger.opt(exception=e).error(f"工单 #{ticket_id} Codex 调度异常")
+            await board.add_report(
+                ticket_id,
+                kind="failed",
+                summary=f"Codex 容器调度异常：{type(e).__name__}: {e}",
+                outcome="failed",
+                mark_undelivered=True,
+            )
+            async with get_session() as session:
+                db_t = await session.get(AgentTicket, ticket_id)
+                if db_t is not None:
+                    db_t.assignment = "idle"
+                    db_t.stalled = False
+                    db_t.worker_trace = trace
+                    db_t.revision += 1
+                    await session.commit()
+            self.events.publish("failed", ticket_id)
+            await self.try_deliver_ticket(ticket_id)
+            return
+
+        # 正常退出：兜底确保一定有终端报告
+        if not outcome.reported_ready and not outcome.reported_blocked_question:
+            fallback_summary = final_output_text or (
+                f"已生成 {len(outcome.submitted_draft_ids)} 份 Wiki 编辑草稿，"
+                "等待管理员审批。"
+                if outcome.submitted_draft_ids
+                else "任务已完成。"
+            )
+            await board.add_report(
+                ticket_id,
+                kind="ready",
+                summary=fallback_summary,
+                outcome="waiting_approval" if outcome.submitted_draft_ids else "ready",
+                mark_undelivered=True,
+            )
+
+        async with get_session() as session:
+            db_t = await session.get(AgentTicket, ticket_id)
+            if db_t is not None and db_t.status != "ended":
+                db_t.assignment = "idle"
+                db_t.stalled = False
+                db_t.worker_trace = trace
+                if ticket.codex_thread_id:
+                    db_t.codex_thread_id = ticket.codex_thread_id
+                if outcome.submitted_draft_ids and db_t.outcome != "blocked":
+                    db_t.outcome = "waiting_approval"
+                elif outcome.reported_blocked_question:
+                    db_t.outcome = "blocked"
+                else:
+                    db_t.outcome = "ready"
+                db_t.delivered = False
+                db_t.revision += 1
+                await session.commit()
+
+        self.events.publish("settled", ticket_id)
+        await self.try_deliver_ticket(ticket_id)
 
     async def try_deliver_ticket(self, ticket_id: int) -> bool:
         """把已完成 / 待审批 / 卡住等人的票据结果投递到原聊天会话。"""
@@ -870,6 +1140,7 @@ def _sync_pool(_old: object, _new: object) -> None:
 
 @get_driver().on_startup
 async def _startup_runtime() -> None:
+    gateway.install_gateway()
     try:
         await dispatcher.recover_on_startup()
     except Exception as e:

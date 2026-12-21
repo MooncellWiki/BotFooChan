@@ -1,0 +1,99 @@
+#!/opt/venv/bin/python
+"""Wiki 草稿提交、撤回与查看 CLI（经 BotFooChan 内部网关，绝不直写主空间）。
+
+常用命令：
+  wiki-draft submit --title "耀星哈桑" --file pages/yaoxing.wiki --summary "补全灵衣序号140" [--base-rev 554517] [--expect-added 1] [--expect-removed 0] [--no-sandbox]
+  wiki-draft withdraw <draft_id> [--reason "发现多余改动"]
+  wiki-draft list
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _wiki_client as wc
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        prog="wiki-draft",
+        description="向当前工单提交、查询或撤回 Wiki 编辑草稿（需管理员审批后才写入主空间）",
+    )
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_sub = sub.add_parser("submit", help="从本地文件提交一份待审批 Wiki 草稿")
+    p_sub.add_argument("--title", required=True, help="目标 Wiki 页面完整标题")
+    p_sub.add_argument("--file", required=True, help="修改后的完整 Wikitext 文件路径")
+    p_sub.add_argument("--summary", required=True, help="简明编辑摘要")
+    p_sub.add_argument("--site", default=None, help="站点（mooncell 或 prts）")
+    p_sub.add_argument(
+        "--base-rev",
+        type=int,
+        default=None,
+        help="期望的基线 rev_id；若线上页面已变化则拒绝建稿以防覆盖",
+    )
+    p_sub.add_argument(
+        "--expect-added",
+        type=int,
+        default=None,
+        help="精确断言新增行数（不符则拒绝建稿）",
+    )
+    p_sub.add_argument(
+        "--expect-removed",
+        type=int,
+        default=None,
+        help="精确断言删除行数（不符则拒绝建稿）",
+    )
+    p_sub.add_argument(
+        "--max-removed",
+        type=int,
+        default=None,
+        help="允许的最大删除行数（超出则拒绝建稿）",
+    )
+    sb = p_sub.add_mutually_exclusive_group()
+    sb.add_argument("--sandbox", dest="save_sandbox", action="store_true", default=None)
+    sb.add_argument("--no-sandbox", dest="save_sandbox", action="store_false")
+
+    p_wd = sub.add_parser("withdraw", help="撤回本工单上一份未提交的错误草稿")
+    p_wd.add_argument("draft_id", type=int)
+    p_wd.add_argument("--reason", default="", help="撤回原因")
+
+    sub.add_parser("list", help="列出本工单已提交的草稿")
+
+    args = parser.parse_args()
+
+    if args.cmd == "submit":
+        p = Path(args.file)
+        if not p.is_file():
+            wc.fail(f"找不到草稿文件：{p}")
+        wikitext = p.read_text(encoding="utf-8")
+        if not wikitext.strip():
+            wc.fail("草稿文件内容为空")
+        payload = {
+            "site": args.site,
+            "page_title": args.title,
+            "proposed_wikitext": wikitext,
+            "edit_summary": args.summary,
+            "save_sandbox": args.save_sandbox,
+            "expected_base_rev_id": args.base_rev,
+            "expect_added": args.expect_added,
+            "expect_removed": args.expect_removed,
+            "max_removed": args.max_removed,
+        }
+        wc.print_json(wc.post_json("drafts", payload))
+        return
+
+    if args.cmd == "withdraw":
+        params = {"reason": args.reason} if args.reason else None
+        wc.print_json(wc.delete_json(f"drafts/{args.draft_id}", params=params))
+        return
+
+    if args.cmd == "list":
+        wc.print_json(wc.get_json("drafts"))
+
+
+if __name__ == "__main__":
+    main()

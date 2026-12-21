@@ -7,10 +7,13 @@
 - 没有：直接向聊天平台发消息的工具、直接对主空间调用 ``action=edit`` 的工具、裸 Shell。
 """
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+import functools
 import json
 from typing import Any
 
+import httpx
 import nonebot
 from nonebot import logger
 from pydantic_ai import Agent, ModelRetry
@@ -55,6 +58,35 @@ def _dump(data: Any, *, limit: int = 12000) -> str:
     if len(text) > limit:
         return text[:limit] + "\n...[结果过长已截断]"
     return text
+
+
+def _safe_tool[**P](
+    fn: Callable[P, Awaitable[str]],
+) -> Callable[P, Awaitable[str]]:
+    """把外部网络/API/参数错误转成结构化错误返给模型，避免单次异常炸死整张工单。"""
+
+    @functools.wraps(fn)
+    async def wrapper(*args: P.args, **kwargs: P.kwargs) -> str:
+        try:
+            return await fn(*args, **kwargs)
+        except ModelRetry:
+            raise
+        except (
+            MediaWikiError,
+            httpx.HTTPError,
+            ValueError,
+            LookupError,
+            RuntimeError,
+        ) as e:
+            return _dump(
+                {
+                    "ok": False,
+                    "error_type": type(e).__name__,
+                    "error": str(e),
+                }
+            )
+
+    return wrapper
 
 
 @dataclass
@@ -109,15 +141,20 @@ def build_worker_agent(
         except KeyError as e:
             raise ModelRetry(str(e)) from e
 
+    def _register_tool[**P](
+        fn: Callable[P, Awaitable[str]],
+    ) -> Callable[P, Awaitable[str]]:
+        return agent.tool_plain(_safe_tool(fn))
+
     # ---------- 1. MediaWiki 只读与校验工具 ----------
 
-    @agent.tool_plain
+    @_register_tool
     async def mw_whoami(site: str | None = None) -> str:
         """查看机器人在 Mooncell 或 PRTS 的登录状态、Wiki 用户名、用户页与沙盒前缀。"""
         s = _site(site)
         return _dump(await get_client(s).whoami())
 
-    @agent.tool_plain
+    @_register_tool
     async def mw_search(
         query: str,
         site: str | None = None,
@@ -149,7 +186,7 @@ def build_worker_agent(
             ]
         )
 
-    @agent.tool_plain
+    @_register_tool
     async def mw_get_page(
         title: str,
         site: str | None = None,
@@ -185,7 +222,7 @@ def build_worker_agent(
         )
         return header + body
 
-    @agent.tool_plain
+    @_register_tool
     async def mw_get_revisions(
         title: str, site: str | None = None, limit: int = 10
     ) -> str:
@@ -207,7 +244,7 @@ def build_worker_agent(
             ]
         )
 
-    @agent.tool_plain
+    @_register_tool
     async def mw_what_links_here(
         title: str,
         site: str | None = None,
@@ -235,7 +272,7 @@ def build_worker_agent(
             {"site": s, "target": title, "count": len(titles), "pages": titles}
         )
 
-    @agent.tool_plain
+    @_register_tool
     async def mw_recent_changes(
         site: str | None = None, namespace: int | None = None, limit: int = 20
     ) -> str:
@@ -258,7 +295,7 @@ def build_worker_agent(
             ]
         )
 
-    @agent.tool_plain
+    @_register_tool
     async def mw_category_members(
         category: str, site: str | None = None, limit: int = 50
     ) -> str:
@@ -267,7 +304,7 @@ def build_worker_agent(
         members = await get_client(s).category_members(category, limit=limit)
         return _dump({"site": s, "category": category, "members": members})
 
-    @agent.tool_plain
+    @_register_tool
     async def mw_parse_check(title: str, wikitext: str, site: str | None = None) -> str:
         """用 MediaWiki action=parse 试渲染 Wikitext（不落盘），检查模板与 Lua 报错。"""
         s = _site(site)
@@ -297,34 +334,34 @@ def build_worker_agent(
 
     # ---------- 3. PRTS Torappu 解包数据工具 ----------
 
-    @agent.tool_plain
+    @_register_tool
     async def torappu_versions(limit: int = 10) -> str:
         """获取 PRTS Torappu 资源站最近的明日方舟解包版本列表（最新在后）。"""
         versions = await torappu.list_versions()
         return _dump(versions[-max(1, min(limit, 30)) :])
 
-    @agent.tool_plain
+    @_register_tool
     async def torappu_search_manifest(keyword: str, version: str | None = None) -> str:
         """在 Torappu 指定版本（缺省最新）的资源清单中按关键词搜索资源。"""
         ver = await torappu.resolve_version(version)
         rows = await torappu.search_manifest(int(ver["id"]), keyword)
         return _dump({"version": ver["resVersion"], "matches": rows[:40]})
 
-    @agent.tool_plain
+    @_register_tool
     async def torappu_files(keyword_or_dir: str) -> str:
         """搜索或列出 Torappu 解包文件（以 ``/`` 结尾表示列目录，否则为关键词搜索）。"""
         if keyword_or_dir.endswith("/"):
             return _dump(await torappu.list_files(keyword_or_dir))
         return _dump((await torappu.search_files(keyword_or_dir))[:50])
 
-    @agent.tool_plain
+    @_register_tool
     async def torappu_item_demand(item_name: str) -> str:
         """查询明日方舟某个道具/材料的全干员消耗需求统计。"""
         return _dump(await torappu.get_item_demand(item_name))
 
     # ---------- 4. Mooncell FGO 解包工具（Atlas Academy，可无缝替换） ----------
 
-    @agent.tool_plain
+    @_register_tool
     async def fgo_search_servants(
         query: str, region: str | None = None, limit: int = 10
     ) -> str:
@@ -335,7 +372,7 @@ def build_worker_agent(
         )
         return _dump({"region": reg, "results": rows})
 
-    @agent.tool_plain
+    @_register_tool
     async def fgo_get_servant(identifier: str, region: str | None = None) -> str:
         """读取 FGO 从者完整解包数据（白值、配卡、技能倍率、宝具、再临材料与特性）。"""
         reg = fgo_data.normalize_region(region)
@@ -345,7 +382,7 @@ def build_worker_agent(
             raise ModelRetry(str(e)) from e
         return _dump(data, limit=18000)
 
-    @agent.tool_plain
+    @_register_tool
     async def fgo_search_craft_essences(
         query: str, region: str | None = None, limit: int = 10
     ) -> str:
@@ -356,7 +393,7 @@ def build_worker_agent(
         )
         return _dump({"region": reg, "results": rows})
 
-    @agent.tool_plain
+    @_register_tool
     async def fgo_get_craft_essence(identifier: str, region: str | None = None) -> str:
         """读取 FGO 概念礼装详细数值与效果。"""
         reg = fgo_data.normalize_region(region)
@@ -368,7 +405,7 @@ def build_worker_agent(
             raise ModelRetry(str(e)) from e
         return _dump(data)
 
-    @agent.tool_plain
+    @_register_tool
     async def fgo_search_events(
         query: str, region: str | None = None, limit: int = 10
     ) -> str:
@@ -379,13 +416,13 @@ def build_worker_agent(
         )
         return _dump({"region": reg, "results": rows})
 
-    @agent.tool_plain
+    @_register_tool
     async def fgo_get_quest(quest_id: int, region: str | None = None) -> str:
         """读取 FGO 指定关卡 ID 的敌方配置、羁绊/QP/奖励。"""
         reg = fgo_data.normalize_region(region)
         return _dump(await fgo_data.get_fgo_provider().get_quest(quest_id, region=reg))
 
-    @agent.tool_plain
+    @_register_tool
     async def fgo_search_items(
         query: str, region: str | None = None, limit: int = 10
     ) -> str:
@@ -396,7 +433,7 @@ def build_worker_agent(
         )
         return _dump({"region": reg, "results": rows})
 
-    @agent.tool_plain
+    @_register_tool
     async def fgo_server_status(region: str = "jp") -> str:
         """查询 FGO 国服(cn)或日服(jp)当前维护状态与维护公告。"""
         if nonebot.get_plugin("fgo_server_status") is None:
@@ -410,12 +447,12 @@ def build_worker_agent(
 
     # ---------- 5. 网页与 PDF 正文读取 ----------
 
-    @agent.tool_plain
+    @_register_tool
     async def read_webpage(url: str, use_browser: bool = False) -> str:
         """读取官网公告/文档/网页纯文本正文；遇到 SPA 空页面可传 use_browser=True。"""
         return await web_fetch.fetch_webpage(url, use_browser=use_browser)
 
-    @agent.tool_plain
+    @_register_tool
     async def read_pdf(url: str) -> str:
         """下载并提取 PDF 链接的文本内容。"""
         return await web_fetch.fetch_pdf(url)

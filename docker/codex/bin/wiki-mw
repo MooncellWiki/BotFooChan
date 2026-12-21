@@ -1,0 +1,250 @@
+#!/opt/venv/bin/python
+"""受控 MediaWiki 只读查询与解析 CLI（经 BotFooChan 内部网关代理，绝不暴露凭据）。
+
+常用命令：
+  wiki-mw whoami [--site mooncell|prts]
+  wiki-mw get <title> [-o pages/foo.wiki] [--lines 1:200] [--site ...]
+  wiki-mw search <query> [--ns 0] [--limit 15] [--site ...]
+  wiki-mw revisions <title> [--limit 20] [--site ...]
+  wiki-mw links <title> [--transclusions] [--ns 0] [--limit 50] [--site ...]
+  wiki-mw recent [--ns 0] [--limit 30] [--site ...]
+  wiki-mw category <name> [--limit 100] [--site ...]
+  wiki-mw parse <title> (--file path | --text wikitext) [--include-html] [--site ...]
+  wiki-mw api <action> [key=value ...] [--method GET|POST] [--site ...]
+  wiki-mw rules list [--site ...]
+  wiki-mw rules read <slug> [--site ...]
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _wiki_client as wc
+
+
+def _parse_kv(items: list[str]) -> dict[str, str]:
+    params: dict[str, str] = {}
+    for item in items:
+        if "=" not in item:
+            wc.fail(f"参数必须是 key=value 形式，收到：{item!r}")
+        k, v = item.split("=", 1)
+        params[k.strip()] = v
+    return params
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        prog="wiki-mw",
+        description="Mooncell / PRTS MediaWiki 只读代理 CLI（自动使用机器人登录态）",
+    )
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_who = sub.add_parser("whoami", help="查看机器人登录态、用户名与沙盒前缀")
+    p_who.add_argument("--site", default=None)
+
+    p_get = sub.add_parser("get", help="获取页面完整 Wikitext 源码与基线 rev_id")
+    p_get.add_argument("title", help="页面完整标题")
+    p_get.add_argument("--site", default=None)
+    p_get.add_argument("-o", "--output", default=None, help="把原始正文写入本地文件（UTF-8）")
+    p_get.add_argument("--lines", default=None, help="仅打印指定行范围，如 1:200")
+    p_get.add_argument("--json", dest="as_json", action="store_true", help="输出完整 JSON")
+
+    p_search = sub.add_parser("search", help="搜索站点页面")
+    p_search.add_argument("query")
+    p_search.add_argument("--site", default=None)
+    p_search.add_argument("--ns", type=int, default=None)
+    p_search.add_argument("--limit", type=int, default=15)
+
+    p_rev = sub.add_parser("revisions", help="查看页面最近修订历史")
+    p_rev.add_argument("title")
+    p_rev.add_argument("--site", default=None)
+    p_rev.add_argument("--limit", type=int, default=20)
+
+    p_links = sub.add_parser("links", help="查看链入或模板嵌入引用")
+    p_links.add_argument("title")
+    p_links.add_argument("--site", default=None)
+    p_links.add_argument("--transclusions", action="store_true")
+    p_links.add_argument("--ns", type=int, default=None)
+    p_links.add_argument("--limit", type=int, default=50)
+
+    p_rc = sub.add_parser("recent", help="查看最近更改")
+    p_rc.add_argument("--site", default=None)
+    p_rc.add_argument("--ns", type=int, default=None)
+    p_rc.add_argument("--limit", type=int, default=30)
+
+    p_cat = sub.add_parser("category", help="列出分类成员")
+    p_cat.add_argument("category")
+    p_cat.add_argument("--site", default=None)
+    p_cat.add_argument("--limit", type=int, default=100)
+
+    p_parse = sub.add_parser("parse", help="action=parse 零副作用渲染校验")
+    p_parse.add_argument("title")
+    grp = p_parse.add_mutually_exclusive_group(required=True)
+    grp.add_argument("--file", default=None, help="从本地文件读取 Wikitext")
+    grp.add_argument("--text", default=None, help="直接传入 Wikitext 文本")
+    p_parse.add_argument("--site", default=None)
+    p_parse.add_argument("--include-html", action="store_true", help="返回渲染 HTML")
+
+    p_api = sub.add_parser(
+        "api",
+        help="通用只读 MediaWiki API（支持 query/parse/expandtemplates/compare/ask 等）",
+    )
+    p_api.add_argument("action", help="MediaWiki action 名（仅允许只读操作）")
+    p_api.add_argument("kv", nargs="*", help="查询参数，格式 key=value")
+    p_api.add_argument("--site", default=None)
+    p_api.add_argument("--method", choices=["GET", "POST"], default="GET")
+
+    p_rules = sub.add_parser("rules", help="读取站内编辑规范库（L1/L2）")
+    rules_sub = p_rules.add_subparsers(dest="rules_cmd", required=True)
+    p_rl = rules_sub.add_parser("list", help="列出已激活规则索引")
+    p_rl.add_argument("--site", default=None)
+    p_rr = rules_sub.add_parser("read", help="读取指定 slug 的规则正文")
+    p_rr.add_argument("slug")
+    p_rr.add_argument("--site", default=None)
+
+    args = parser.parse_args()
+
+    if args.cmd == "whoami":
+        wc.print_json(wc.post_json("mw/whoami", {"site": args.site}))
+        return
+
+    if args.cmd == "get":
+        data = wc.post_json("mw/page", {"site": args.site, "title": args.title})
+        if args.output:
+            out_path = Path(args.output)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(data.get("content", ""), encoding="utf-8")
+            meta = {k: v for k, v in data.items() if k != "content"}
+            meta["saved_to"] = str(out_path)
+            wc.print_json(meta)
+            return
+        if args.as_json:
+            wc.print_json(data)
+            return
+        if not data.get("exists"):
+            wc.print_json({k: v for k, v in data.items() if k != "content"})
+            return
+        lines = str(data.get("content", "")).splitlines()
+        start, end = 1, len(lines)
+        if args.lines:
+            parts = args.lines.split(":", 1)
+            if parts[0].strip():
+                start = max(1, int(parts[0]))
+            if len(parts) > 1 and parts[1].strip():
+                end = min(len(lines), int(parts[1]))
+        header = (
+            f"# [{data['site']}] {data['title']} | ns={data['namespace']} | "
+            f"rev_id={data['rev_id']} | timestamp={data['timestamp']} | "
+            f"lines={len(lines)} | showing={start}:{end} | {data['url']}\n"
+        )
+        sys.stdout.write(header)
+        for idx in range(start - 1, min(end, len(lines))):
+            sys.stdout.write(f"{idx + 1}: {lines[idx]}\n")
+        return
+
+    if args.cmd == "search":
+        wc.print_json(
+            wc.post_json(
+                "mw/search",
+                {
+                    "site": args.site,
+                    "query": args.query,
+                    "namespace": args.ns,
+                    "limit": args.limit,
+                },
+            )
+        )
+        return
+
+    if args.cmd == "revisions":
+        wc.print_json(
+            wc.post_json(
+                "mw/revisions",
+                {"site": args.site, "title": args.title, "limit": args.limit},
+            )
+        )
+        return
+
+    if args.cmd == "links":
+        wc.print_json(
+            wc.post_json(
+                "mw/links",
+                {
+                    "site": args.site,
+                    "title": args.title,
+                    "transclusions_only": args.transclusions,
+                    "namespace": args.ns,
+                    "limit": args.limit,
+                },
+            )
+        )
+        return
+
+    if args.cmd == "recent":
+        wc.print_json(
+            wc.post_json(
+                "mw/recent",
+                {"site": args.site, "namespace": args.ns, "limit": args.limit},
+            )
+        )
+        return
+
+    if args.cmd == "category":
+        wc.print_json(
+            wc.post_json(
+                "mw/category",
+                {"site": args.site, "category": args.category, "limit": args.limit},
+            )
+        )
+        return
+
+    if args.cmd == "parse":
+        if args.file:
+            p = Path(args.file)
+            if not p.is_file():
+                wc.fail(f"找不到文件：{p}")
+            text = p.read_text(encoding="utf-8")
+        else:
+            text = args.text
+        wc.print_json(
+            wc.post_json(
+                "mw/parse",
+                {
+                    "site": args.site,
+                    "title": args.title,
+                    "wikitext": text,
+                    "include_html": args.include_html,
+                },
+            )
+        )
+        return
+
+    if args.cmd == "api":
+        params = _parse_kv(args.kv)
+        wc.print_json(
+            wc.post_json(
+                "mw/api",
+                {
+                    "site": args.site,
+                    "action": args.action,
+                    "method": args.method,
+                    "params": params,
+                },
+            )
+        )
+        return
+
+    if args.cmd == "rules":
+        if args.rules_cmd == "list":
+            params = {"site": args.site} if args.site else None
+            wc.print_json(wc.get_json("rules", params=params))
+        else:
+            params = {"site": args.site} if args.site else None
+            wc.print_json(wc.get_json(f"rules/{args.slug}", params=params))
+
+
+if __name__ == "__main__":
+    main()

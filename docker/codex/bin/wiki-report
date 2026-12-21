@@ -1,0 +1,80 @@
+#!/opt/venv/bin/python
+"""工单结构化进展与结单上报 CLI（Worker 唯一面向群聊/管理员的出口）。
+
+常用命令：
+  wiki-report progress "已完成 12 页源码下载与差异校验"
+  wiki-report blocked --summary "当前情况..." --question "需要管理员拍板的问题..."
+  wiki-report ready "最终精简结论（数据来源、改动要点、草稿号与风险）"
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _wiki_client as wc
+
+
+def _read_text(text: str | None, file_path: str | None, label: str) -> str:
+    if file_path:
+        p = Path(file_path)
+        if not p.is_file():
+            wc.fail(f"找不到 {label} 文件：{p}")
+        return p.read_text(encoding="utf-8").strip()
+    if text is None or not text.strip():
+        wc.fail(f"{label} 不能为空")
+    return text.strip()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        prog="wiki-report",
+        description="向当前 Wiki 工单写入进展、卡点或最终结单报告",
+    )
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_prog = sub.add_parser("progress", help="记录阶段性进展（不打扰群聊）")
+    p_prog.add_argument("summary", nargs="?", default=None)
+    p_prog.add_argument("--file", default=None, help="从文件读取内容")
+
+    p_blk = sub.add_parser("blocked", help="上报缺信息/需拍板卡点并暂停等回复")
+    p_blk.add_argument("--summary", default=None)
+    p_blk.add_argument("--summary-file", default=None)
+    p_blk.add_argument("--question", required=True, help="明确需要人类编辑回答的问题")
+
+    p_rdy = sub.add_parser("ready", help="提交最终结单报告（调研结论或草稿说明）")
+    p_rdy.add_argument("summary", nargs="?", default=None)
+    p_rdy.add_argument("--file", default=None, help="从文件读取报告全文")
+
+    args = parser.parse_args()
+
+    if args.cmd == "progress":
+        summary = _read_text(args.summary, args.file, "summary")
+        wc.print_json(
+            wc.post_json("reports", {"kind": "progress", "summary": summary})
+        )
+        return
+
+    if args.cmd == "blocked":
+        summary = _read_text(args.summary, args.summary_file, "summary")
+        wc.print_json(
+            wc.post_json(
+                "reports",
+                {
+                    "kind": "blocked",
+                    "summary": summary,
+                    "question": args.question.strip(),
+                },
+            )
+        )
+        return
+
+    if args.cmd == "ready":
+        summary = _read_text(args.summary, args.file, "summary")
+        wc.print_json(wc.post_json("reports", {"kind": "ready", "summary": summary}))
+
+
+if __name__ == "__main__":
+    main()

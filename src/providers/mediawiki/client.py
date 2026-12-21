@@ -35,6 +35,22 @@ from .models import (
 
 _HTML_TAG = re.compile(r"<[^>]+>")
 
+READ_ONLY_ACTIONS = frozenset(
+    {
+        "query",
+        "parse",
+        "expandtemplates",
+        "compare",
+        "ask",
+        "askargs",
+        "browsebysubject",
+        "opensearch",
+        "paraminfo",
+        "sitematrix",
+    }
+)
+"""允许通过受控只读代理执行的 MediaWiki action 白名单（绝不包含任何写或登录接口）。"""
+
 
 def _strip_html(text: str) -> str:
     return unescape(_HTML_TAG.sub("", text)).strip()
@@ -411,6 +427,56 @@ class MediaWikiClient:
             str(item.get("title", ""))
             for item in data.get("query", {}).get("categorymembers", [])
         ]
+
+    async def raw_read_api(
+        self,
+        action: str,
+        params: dict[str, Any] | None = None,
+        *,
+        method: str = "GET",
+    ) -> dict[str, Any]:
+        """受控只读 MediaWiki API 代理（白名单 action，自动复用机器人登录态）。
+
+        供 Codex 沙箱内 ``wiki-mw api`` 使用：放行 ``query / parse / compare /
+        expandtemplates / ask`` 等只读查询，同时硬性拒绝任何写接口与 token 探测。
+        """
+        act = action.strip().lower()
+        if act not in READ_ONLY_ACTIONS:
+            allowed = ", ".join(sorted(READ_ONLY_ACTIONS))
+            raise MediaWikiError(
+                self.site_key,
+                "action_denied",
+                f"只读代理拒绝 action={action!r}（仅允许：{allowed}）",
+            )
+        clean: dict[str, Any] = {}
+        for k, v in (params or {}).items():
+            key = str(k).strip()
+            if not key or key.lower() in {"action", "format", "formatversion"}:
+                continue
+            if key.lower() == "intoken":
+                raise MediaWikiError(
+                    self.site_key, "param_denied", "只读代理禁止请求写令牌参数"
+                )
+            clean[key] = str(v)
+
+        if act == "query":
+            meta_items = {
+                part.strip().lower()
+                for part in str(clean.get("meta", "")).split("|")
+                if part.strip()
+            }
+            if "tokens" in meta_items:
+                raise MediaWikiError(
+                    self.site_key,
+                    "param_denied",
+                    "只读代理禁止查询 meta=tokens",
+                )
+
+        await self._maybe_login()
+        full_params = {"action": act, **clean}
+        if method.strip().upper() == "POST":
+            return await self._request("POST", {}, data=full_params)
+        return await self._request("GET", full_params)
 
     # ---------- 零副作用 Wikitext 渲染与校验 ----------
 

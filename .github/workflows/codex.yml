@@ -1,0 +1,149 @@
+name: Codex Wiki Sidecar
+
+on:
+  push:
+    branches:
+      - "main"
+    paths:
+      - "docker/codex/**"
+      - ".github/workflows/codex.yml"
+  pull_request:
+    branches:
+      - "main"
+    paths:
+      - "docker/codex/**"
+      - ".github/workflows/codex.yml"
+  workflow_dispatch:
+    inputs:
+      codex_version:
+        description: "@openai/codex npm 版本（默认 latest）"
+        required: false
+        default: "latest"
+      seraph_ref:
+        description: "MooncellWiki/seraph 分支或标签（留空用默认分支）"
+        required: false
+        default: ""
+      fgo_wikibot_ref:
+        description: "MooncellWiki/fgo-wikibot 分支或标签（留空用默认分支）"
+        required: false
+        default: ""
+
+concurrency:
+  group: codex-sidecar-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: starheart/botfoochan-codex
+
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux/amd64
+            platform-artifact: linux-amd64
+          - os: ubuntu-24.04-arm
+            platform: linux/arm64
+            platform-artifact: linux-arm64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Docker
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to DockerHub
+        uses: docker/login-action@v4.8.0
+        if: ${{ github.event_name != 'pull_request' }}
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_PASSWORD }}
+
+      - name: Build and Publish
+        uses: docker/build-push-action@v7
+        id: build
+        with:
+          context: ./docker/codex
+          platforms: ${{ matrix.platform }}
+          secrets: |
+            github_token=${{ secrets.TOOLS_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
+          build-args: |
+            CODEX_VERSION=${{ inputs.codex_version || 'latest' }}
+            SERAPH_REF=${{ inputs.seraph_ref || '' }}
+            FGO_WIKIBOT_REF=${{ inputs.fgo_wikibot_ref || '' }}
+          cache-from: type=gha,scope=codex-sidecar-${{ matrix.platform }}
+          cache-to: type=gha,scope=codex-sidecar-${{ matrix.platform }},mode=max
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=${{ github.event_name != 'pull_request' }}
+
+      - name: Export digest
+        run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.build.outputs.digest }}"
+          touch "/tmp/digests/${digest#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.platform-artifact }}-codex-digests
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  push:
+    runs-on: ubuntu-latest
+    needs: build
+    permissions:
+      contents: read
+      packages: write
+    if: |-
+      ${{
+        always() &&
+        github.event_name != 'pull_request' &&
+        needs.build.result == 'success'
+      }}
+
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@v8
+        with:
+          path: /tmp/artifacts
+          pattern: "*-codex-digests"
+
+      - name: Copy digests
+        run: |
+          mkdir -p /tmp/digests
+          cp /tmp/artifacts/*-codex-digests/* /tmp/digests
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to DockerHub
+        uses: docker/login-action@v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_PASSWORD }}
+
+      - name: Login to Github Container Registry
+        uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create manifest list and push
+        working-directory: /tmp/digests
+        run: |
+          GHCR="ghcr.io/${{ github.repository }}-codex"
+          GHCR="${GHCR,,}"
+          SHORT_SHA="${GITHUB_SHA::12}"
+          docker buildx imagetools create \
+            -t "$IMAGE:latest" -t "$IMAGE:$SHORT_SHA" \
+            -t "$GHCR:latest" -t "$GHCR:$SHORT_SHA" \
+            $(printf "$IMAGE@sha256:%s " *)
