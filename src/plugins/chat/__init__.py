@@ -4,7 +4,6 @@
 - 群聊对话、群友长期记忆与日常推荐（原 what2eat / nbnhhsh）
 - Mooncell (fgo.wiki) 与 PRTS (prts.wiki) 双层 SuperAgent 协作
   （后台 Worker 查证/起草 + 管理员审批写入）
-- FGO 服务器状态查询（原 /服务器状态，定时维护推送继续后台运行）
 """
 
 from typing import Literal, cast
@@ -35,10 +34,9 @@ __plugin_meta__ = PluginMetadata(
         "@ 我、回复我的消息或喊昵称唤醒词即可，可以带图；"
         "直接用自然语言查 FGO 服务器状态、缩写，"
         "或委派 Mooncell/PRTS 词条查证与起草任务\n"
-        "保留快捷命令（无需 @）：/hhsh(/好好说话|/人话)、/服务器状态 国服|日服、"
-        "今天吃什么/喝什么\n"
+        "保留快捷命令（无需 @）：/hhsh(/好好说话|/人话)、今天吃什么/喝什么\n"
         "管理员可直接引用 Diff 审阅图回复「批准」写入 Wiki；"
-        "管理指令见 /llm、/wiki、/维护推送"
+        "管理指令见 /llm、/wiki"
     ),
     type="application",
     config=Config,

@@ -11,11 +11,12 @@ from dataclasses import dataclass, field
 import json
 from typing import Any
 
+import nonebot
 from nonebot import logger
 from pydantic_ai import Agent, ModelRetry
 
 from src.providers import web_fetch
-from src.providers.gamedata import fgo_data, fgo_status, torappu
+from src.providers.gamedata import fgo_data, torappu
 from src.providers.llm import ModelEndpoint, create_agent
 from src.providers.mediawiki import MediaWikiError, get_client, resolve_site_key
 
@@ -398,7 +399,14 @@ def build_worker_agent(
     @agent.tool_plain
     async def fgo_server_status(region: str = "jp") -> str:
         """查询 FGO 国服(cn)或日服(jp)当前维护状态与维护公告。"""
-        return await fgo_status.fetch_status(region)
+        if nonebot.get_plugin("fgo_server_status") is None:
+            return "FGO 服务器状态插件未加载。"
+        from src.plugins.fgo_server_status.common import fetch_status
+
+        result = await fetch_status(region)
+        if result is None:
+            raise ModelRetry("服务器类型仅支持 国服(cn) 或 日服(jp)")
+        return result
 
     # ---------- 5. 网页与 PDF 正文读取 ----------
 

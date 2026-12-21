@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import json
 from typing import Any
 
+import nonebot
 from pydantic_ai import Agent, ModelRetry
 
 from src.providers.agent_runtime import (
@@ -22,7 +23,7 @@ from src.providers.agent_runtime import (
     rules,
     stage,
 )
-from src.providers.gamedata import fgo_data, fgo_status
+from src.providers.gamedata import fgo_data
 from src.providers.mediawiki import (
     EditConflictError,
     MediaWikiError,
@@ -459,10 +460,17 @@ def register(agent: Agent[Any, Any], ctx: SuperToolContext) -> None:
     @agent.tool_plain
     async def query_fgo_server_status(region: str = "jp") -> str:
         """查询 FGO 国服(cn) 或 日服(jp) 当前服务器与维护状态。"""
+        if nonebot.get_plugin("fgo_server_status") is None:
+            return "FGO 服务器状态插件未加载。"
+        from src.plugins.fgo_server_status.common import fetch_status
+
         try:
-            return await fgo_status.fetch_status(region)
+            result = await fetch_status(region)
         except Exception as e:
             return f"查询 FGO 服务器状态失败：{e}"
+        if result is None:
+            return "服务器类型仅支持 国服(cn) 或 日服(jp)"
+        return result
 
     @agent.tool_plain
     async def lookup_abbr(text: str) -> str:

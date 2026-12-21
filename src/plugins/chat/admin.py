@@ -1,4 +1,4 @@
-"""对话、SuperAgent Wiki 工作区与 FGO 维护推送的管理指令（仅超管）。
+"""对话与 SuperAgent Wiki 工作区的管理指令（仅超管）。
 
 - ``/llm model [别名]``：查看或切换 Super 对话模型
 - ``/llm worker [别名]``：查看或切换 Wiki Worker 强推理模型
@@ -7,17 +7,14 @@
 - ``/wiki 授权 [user_id] [站点] [wiki用户名]``：查看待审申请或授权本群审批人
 - ``/wiki 撤销 <user_id>``：撤销本群审批人
 - ``/wiki 工单``：查看本群活跃后台工单
-- ``/维护推送 开启|关闭|列表 [群号]``：保留原 FGO 维护定时推送管理指令
 """
 
 from nonebot.adapters import Bot, Event
-from nonebot.adapters.qq import GroupMessageCreateEvent
 from nonebot.permission import SUPERUSER
 from nonebot_plugin_alconna import (
     Alconna,
     Args,
     CommandMeta,
-    Match,
     Query,
     Subcommand,
     on_alconna,
@@ -31,8 +28,6 @@ from src.providers.agent_runtime import (
     stage,
 )
 from src.providers.chat_history import scope_id
-from src.providers.gamedata.fgo_status import load_recv_groups, save_recv_groups
-from src.providers.group_binding import group_bindings
 from src.providers.llm import list_models
 from src.providers.mediawiki import resolve_site_key
 from src.providers.settings import NotPersistentError, patch
@@ -303,73 +298,3 @@ async def _(event: Event) -> None:
         "用法：/wiki 绑定 <mooncell|prts|both> [备注] | 授权 [uid] | 撤销 <uid> | 工单",
     ]
     await wiki_cmd.finish("\n".join(lines))
-
-
-# ---------- /维护推送（保留原 fgo_server_status 管理命令） ----------
-
-_PUSH_USAGE = "用法：/维护推送 开启|关闭|列表 [群号]"
-
-push_manage = on_alconna(
-    Alconna("fgo_push", Args["action?", str]["group_id?", int]),
-    aliases={"维护推送"},
-    permission=SUPERUSER,
-    priority=10,
-    use_cmd_start=True,
-)
-
-
-def _resolve_group_id(bot: Bot, event: Event, group_id: Match[int]) -> int | None:
-    if group_id.available:
-        return group_id.result
-    if isinstance(event, GroupMessageCreateEvent) and (
-        bound := group_bindings.find(bot.self_id, event.group_openid)
-    ):
-        return int(bound)
-    return None
-
-
-@push_manage.handle()
-async def handle_push_manage(
-    bot: Bot, event: Event, action: Match[str], group_id: Match[int]
-) -> None:
-    if not action.available:
-        await push_manage.finish(_PUSH_USAGE)
-
-    groups = load_recv_groups()
-    match action.result:
-        case "开启":
-            gid = _resolve_group_id(bot, event, group_id)
-            if gid is None:
-                await push_manage.finish(
-                    "请在已绑定群号的群内使用，或指定群号：/维护推送 开启 <群号>"
-                )
-            if gid in groups:
-                await push_manage.finish(f"群 {gid} 已在维护推送列表中")
-            groups.append(gid)
-            save_recv_groups(groups)
-            reply = f"已开启群 {gid} 的维护推送"
-            if group_bindings.get(str(gid)) is None:
-                reply += (
-                    f"\n群号 {gid} 还没绑定官方机器人，"
-                    f"在该群 @ 官方机器人发 /官q 绑定 {gid} 之后才会推送"
-                )
-            await push_manage.finish(reply)
-        case "关闭":
-            gid = _resolve_group_id(bot, event, group_id)
-            if gid is None:
-                await push_manage.finish(
-                    "请在已绑定群号的群内使用，或指定群号：/维护推送 关闭 <群号>"
-                )
-            if gid not in groups:
-                await push_manage.finish(f"群 {gid} 不在维护推送列表中")
-            groups.remove(gid)
-            save_recv_groups(groups)
-            await push_manage.finish(f"已关闭群 {gid} 的维护推送")
-        case "列表":
-            if not groups:
-                await push_manage.finish("维护推送列表为空")
-            await push_manage.finish(
-                "维护推送群列表：\n" + "\n".join(str(group) for group in groups)
-            )
-        case _:
-            await push_manage.finish(_PUSH_USAGE)

@@ -1,7 +1,6 @@
 """保留合并前各插件的显式命令入口（无需 @ 即可触发）。
 
 包含原独立插件合并进 ``chat`` 后对应的直达命令：
-- ``fgo_server_status``：``/服务器状态``（``/server_status``）
 - ``nbnhhsh``：``/hhsh``、``/nbnhhsh``、``/好好说话``、``/人话``
 - ``what2eat``：``今天吃什么``、``中午吃啥``、``晚上喝什么`` 等吃喝推荐短语
 """
@@ -23,7 +22,6 @@ from nonebot_plugin_alconna import (
 from nonebot_plugin_alconna.uniseg import Image, Reply, UniMessage
 
 from src.providers.chat_history import recorder, scope_id, segment_text
-from src.providers.gamedata import fgo_status
 from src.providers.platform.mentions import extract_reply_info
 
 from . import handler, nbnhhsh
@@ -94,39 +92,7 @@ _DRINK_INSPIRATIONS = (
 )
 
 
-# ---------- 1. FGO 服务器状态（原 fgo_server_status） ----------
-
-server_status_cmd = on_alconna(
-    Alconna("server_status", Args["region?", str]),
-    aliases={"服务器状态"},
-    rule=NOT_IGNORED_SENDER,
-    priority=10,
-    block=True,
-    use_cmd_start=True,
-)
-
-
-@server_status_cmd.handle()
-async def handle_server_status(region: Match[str]) -> None:
-    if not region.available:
-        await server_status_cmd.finish(
-            "请输入正确的服务器类型，例如：/服务器状态 国服 或 /服务器状态 日服"
-        )
-
-    try:
-        result = await fgo_status.fetch_status(region.result)
-    except ValueError:
-        await server_status_cmd.finish(
-            "请输入正确的服务器类型，例如：/服务器状态 国服 或 /服务器状态 日服"
-        )
-    except httpx.HTTPError as e:
-        logger.opt(colors=True, exception=e).error("请求 FGO 服务器状态出错")
-        await server_status_cmd.finish(f"查询出错，请稍后重试：\n{e}")
-
-    await server_status_cmd.finish(result)
-
-
-# ---------- 2. 能不能好好说话（原 nbnhhsh） ----------
+# ---------- 1. 能不能好好说话（原 nbnhhsh） ----------
 
 hhsh_cmd = on_alconna(
     Alconna("hhsh", Args["text?", MultiVar(str)]),
@@ -183,7 +149,7 @@ async def handle_hhsh(
     await hhsh_cmd.finish("\n".join(_format_hhsh_item(r) for r in rows))
 
 
-# ---------- 3. 今天吃什么 / 喝什么（原 what2eat） ----------
+# ---------- 2. 今天吃什么 / 喝什么（原 what2eat） ----------
 
 eat_cmd = on_alconna(
     Alconna(
