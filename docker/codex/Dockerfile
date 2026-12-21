@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 
-# Codex Wiki Worker Sidecar：
+# Wiki Worker Sidecar（基于 @mariozechner/pi-coding-agent）：
 # 为 Wiki Worker 提供隔离的容器执行环境，内置：
-# - @openai/codex CLI
+# - Pi coding agent CLI（走标准 OpenAI Responses / Chat / Anthropic API，不受 Codex BYOK 限制）
 # - MooncellWiki/fgo-wikibot（公开仓库，仅只读/预演用途）
 # - MooncellWiki/seraph 的全部公开 Python 依赖（UnityPy / crijndael / httpx2 等）；
 #   私有 seraph 源码不打入公开镜像，运行期按需只读挂载到 /opt/tools/seraph 即可直接生效
@@ -12,17 +12,17 @@
 # action=edit 写主空间；所有草稿提交与最终写入均经由 BotFooChan 内网网关
 # 与确定性审批权限层完成。
 
-ARG CODEX_VERSION=latest
+ARG PI_VERSION=latest
 ARG FGO_WIKIBOT_REF=""
 
-# 1. 在 Debian Bookworm Node 镜像里把 @openai/codex 及对应架构的原生二进制装到独立目录
+# 1. 在 Debian Bookworm Node 镜像里把 @mariozechner/pi-coding-agent 装到独立目录
 FROM node:22-bookworm-slim AS node-stage
 
-ARG CODEX_VERSION
+ARG PI_VERSION
 
-RUN mkdir -p /opt/codex-cli \
-  && npm install --prefix /opt/codex-cli --no-audit --no-fund "@openai/codex@${CODEX_VERSION}" \
-  && /opt/codex-cli/node_modules/.bin/codex --version \
+RUN mkdir -p /opt/pi-cli \
+  && npm install --prefix /opt/pi-cli --no-audit --no-fund "@mariozechner/pi-coding-agent@${PI_VERSION}" \
+  && PI_OFFLINE=1 PI_TELEMETRY=0 /opt/pi-cli/node_modules/.bin/pi --version \
   && rm -rf /root/.npm
 
 # 2. Python 3.13（seraph / fgo-wikibot 均要求 >=3.13，且 crijndael/UnityPy 有 cp313 轮子；
@@ -82,6 +82,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
   PYTHONUNBUFFERED=1 \
   VIRTUAL_ENV="/opt/venv" \
   PATH="/opt/codex-runner/bin:/opt/venv/bin:${PATH}" \
+  PI_OFFLINE="1" \
+  PI_TELEMETRY="0" \
+  PI_SKIP_VERSION_CHECK="1" \
   SERAPH_STORAGE_DIR="/data/shared/seraph" \
   SERAPH_ASSETS_DIR="/opt/tools/seraph/assets" \
   WORKSPACES_DIR="/data/workspaces" \
@@ -104,9 +107,9 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 
 COPY --from=node-stage /usr/local/bin/node /usr/local/bin/node
-COPY --from=node-stage /opt/codex-cli /opt/codex-cli
-RUN ln -sf /opt/codex-cli/node_modules/.bin/codex /usr/local/bin/codex \
-  && codex --version
+COPY --from=node-stage /opt/pi-cli /opt/pi-cli
+RUN ln -sf /opt/pi-cli/node_modules/.bin/pi /usr/local/bin/pi \
+  && pi --version
 
 COPY --from=python-builder /opt/venv /opt/venv
 COPY --from=python-builder /opt/tools /opt/tools
@@ -115,9 +118,8 @@ WORKDIR /opt/codex-runner
 COPY runner.py /opt/codex-runner/runner.py
 COPY bin/ /opt/codex-runner/bin/
 
-# Codex CLI 默认通过 login shell (`bash -lc`) 执行命令，/etc/profile 会重置 PATH；
-# 写入 /etc/profile.d/ 保证 python/python3 始终命中 /opt/venv，并把全部 CLI 软链到 /usr/local/bin。
-# 私有 seraph 源码挂到 /opt/tools/seraph:ro 后，通过 .pth + bin/seraph 自动可用，无需写挂载目录。
+# 写入 /etc/profile.d/ 保证 login shell 下 python/python3 命中 /opt/venv，
+# 并把全部工具 CLI 软链到 /usr/local/bin 双重兜底。
 RUN chmod +x /opt/codex-runner/bin/wiki-* /opt/codex-runner/bin/seraph \
   && printf 'export VIRTUAL_ENV=/opt/venv\nexport PATH="/opt/codex-runner/bin:/opt/venv/bin:$PATH"\n' \
      > /etc/profile.d/codex-tools.sh \
@@ -125,7 +127,7 @@ RUN chmod +x /opt/codex-runner/bin/wiki-* /opt/codex-runner/bin/seraph \
        ln -sf "$bin" "/usr/local/bin/$(basename "$bin")"; \
      done \
   && mkdir -p /data/shared/seraph /data/shared/atlas /data/workspaces /run/wiki-tickets /opt/tools/seraph \
-  && bash -lc 'python3 -c "import fastapi, wikibot, UnityPy, crijndael, httpx2; print(\"codex sidecar deps ok\")"'
+  && bash -lc 'pi --version && python3 -c "import fastapi, wikibot, UnityPy, crijndael, httpx2; print(\"pi sidecar deps ok\")"'
 
 EXPOSE 8099
 

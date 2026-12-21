@@ -825,11 +825,11 @@ class Dispatcher:
                     return
 
                 if res.error:
-                    logger.error(f"工单 #{ticket_id} Codex 执行失败：{res.error}")
+                    logger.error(f"工单 #{ticket_id} 容器 Worker 执行失败：{res.error}")
                     await board.add_report(
                         ticket_id,
                         kind="failed",
-                        summary=f"Codex 执行出错：{res.error}",
+                        summary=f"执行出错：{res.error}",
                         outcome="failed",
                         mark_undelivered=True,
                     )

@@ -15,8 +15,8 @@ on:
       - ".github/workflows/codex.yml"
   workflow_dispatch:
     inputs:
-      codex_version:
-        description: "@openai/codex npm 版本（默认 latest）"
+      pi_version:
+        description: "@mariozechner/pi-coding-agent npm 版本（默认 latest）"
         required: false
         default: "latest"
       fgo_wikibot_ref:
@@ -69,7 +69,7 @@ jobs:
           context: ./docker/codex
           platforms: ${{ matrix.platform }}
           build-args: |
-            CODEX_VERSION=${{ inputs.codex_version || 'latest' }}
+            PI_VERSION=${{ inputs.pi_version || 'latest' }}
             FGO_WIKIBOT_REF=${{ inputs.fgo_wikibot_ref || '' }}
           cache-from: type=gha,scope=codex-sidecar-${{ matrix.platform }}
           cache-to: type=gha,scope=codex-sidecar-${{ matrix.platform }},mode=max

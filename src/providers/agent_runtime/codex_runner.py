@@ -1,16 +1,17 @@
-"""Codex Sidecar 容器执行后端：通过 HTTP NDJSON 流驱动隔离容器内的 Codex CLI。
+"""容器化 Wiki Worker 执行后端（驱动 Sidecar 容器内的 Pi Coding Agent）。
 
-相比内置 pydantic-ai 工具调用，Codex 容器后端将全部只读查询、解包脚本与局部
-Patch 能力放入容器工作区：
-- 工作区内预装 ``seraph``（MooncellWiki/seraph）、``fgo-wikibot``
-  （MooncellWiki/fgo-wikibot）以及受控内网网关 CLI（``wiki-mw`` / ``wiki-draft`` /
-  ``wiki-report`` / ``wiki-torappu`` / ``wiki-web``）；
+将全部只读查询、解包脚本与局部 Patch 能力放入隔离容器工作区：
+- 工作区内预装 ``fgo-wikibot``（MooncellWiki/fgo-wikibot）、可选只读挂载的
+  ``seraph``（MooncellWiki/seraph）以及受控内网网关 CLI（``wiki-mw`` /
+  ``wiki-draft`` / ``wiki-report`` / ``wiki-torappu`` / ``wiki-web``）；
+- 走标准 OpenAI Responses / OpenAI Chat / Anthropic Messages API，不受 Codex
+  BYOK 限制，支持 BotFooChan 注册表中的任意服务商与自定义模型；
 - 凭据隔离：MediaWiki BotPassword 永远留在 BotFooChan 侧；
-- 流式可观测：消费 ``codex exec --json`` 的 NDJSON 事件，实时写入
-  ``worker_trace`` / ``worker_step_cursor`` / ``codex_thread_id`` 与
+- 流式可观测：消费 ``pi --mode json`` 的 NDJSON 事件，实时写入 ``worker_trace``、
+  ``worker_step_cursor``、``codex_thread_id``（Pi session ID）与
   ``llm_invocation`` 用量记录；
-- 冷续与取消：利用 ``codex_thread_id`` 支持 ``codex exec resume`` 复用已下载的
-  页面与解包缓存，取消时直接终止容器内进程组。
+- 冷续与取消：利用 Pi ``--session`` 复用已下载的页面与解包缓存，取消时直接终止
+  容器内进程组。
 """
 
 from __future__ import annotations
@@ -109,16 +110,48 @@ def _runner_headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+def _format_pi_tool_args(tool_name: str, args: Any) -> str:
+    if isinstance(args, dict):
+        if tool_name == "bash" and args.get("command"):
+            return str(args["command"]).strip()[:240]
+        if tool_name in {"read", "edit", "write"} and args.get("path"):
+            return str(args["path"]).strip()[:240]
+        if tool_name in {"grep", "find", "ls"}:
+            parts = [
+                f"{k}={v}"
+                for k in ("pattern", "path")
+                if (v := args.get(k)) is not None
+            ]
+            if parts:
+                return " ".join(parts)[:240]
+        return json.dumps(args, ensure_ascii=False)[:240]
+    return str(args or "")[:240]
+
+
 def _extract_codex_trace(event: dict[str, Any]) -> list[dict[str, Any]]:
-    """从 Codex CLI JSONL 事件提取精简步骤轨迹，供 peek 与 WebUI 展示。"""
+    """从 Pi（及兼容 Codex）JSONL 事件提取精简步骤轨迹，供 peek 与 WebUI 展示。"""
     etype = event.get("type")
+    now = datetime.now(UTC).isoformat()
+
+    # ---------- Pi JSONL 事件 ----------
+    if etype == "tool_execution_start":
+        tool_name = str(event.get("toolName") or "tool").strip()
+        preview = _format_pi_tool_args(tool_name, event.get("args"))
+        return [{"at": now, "tool": tool_name, "args": preview}]
+    if etype == "tool_execution_end" and event.get("isError"):
+        tool_name = str(event.get("toolName") or "tool").strip()
+        return [{"at": now, "tool": f"{tool_name}(error)", "args": ""}]
+    if etype == "compaction_start":
+        reason = str(event.get("reason") or "auto")
+        return [{"at": now, "tool": "compaction", "args": reason}]
+
+    # ---------- 兼容旧 Codex JSONL 事件 ----------
     if etype not in {"item.started", "item.completed"}:
         return []
     item = event.get("item")
     if not isinstance(item, dict):
         return []
     itype = str(item.get("type", ""))
-    now = datetime.now(UTC).isoformat()
 
     if itype == "command_execution" and etype == "item.started":
         cmd = str(item.get("command", "")).strip()
@@ -147,14 +180,21 @@ def _extract_codex_trace(event: dict[str, Any]) -> list[dict[str, Any]]:
     elif itype == "web_search" and etype == "item.completed":
         query = str(item.get("query", "")).strip()
         return [{"at": now, "tool": "web_search", "args": query[:240]}]
-    elif itype == "mcp_tool_call" and etype == "item.started":
-        name = str(item.get("tool", item.get("name", "mcp"))).strip()
-        args = item.get("arguments", "")
-        args_str = (
-            args if isinstance(args, str) else json.dumps(args, ensure_ascii=False)
-        )
-        return [{"at": now, "tool": f"mcp:{name}", "args": args_str[:240]}]
     return []
+
+
+def _extract_pi_assistant_text(message: dict[str, Any]) -> str:
+    content = message.get("content")
+    if not isinstance(content, list):
+        return ""
+    chunks = [
+        str(part.get("text", "")).strip()
+        for part in content
+        if isinstance(part, dict)
+        and part.get("type") == "text"
+        and str(part.get("text", "")).strip()
+    ]
+    return "\n\n".join(chunks).strip()
 
 
 async def _record_codex_invocation(
@@ -177,7 +217,7 @@ async def _record_codex_invocation(
         model_alias=endpoint.alias,
         provider=endpoint.provider,
         model_name=endpoint.name,
-        api_type="codex",
+        api_type=f"pi:{endpoint.resolved_api_type}"[:16],
         status=status,
         error=result.error[:4000] if result.error else None,
         latency_ms=int((time.perf_counter() - started_monotonic) * 1000),
@@ -195,7 +235,7 @@ async def _record_codex_invocation(
             session.add(row)
             await session.commit()
     except Exception as e:
-        logger.opt(exception=e).warning("记录 Codex Worker 调用用量失败")
+        logger.opt(exception=e).warning("记录容器 Worker 调用用量失败")
 
 
 def _looks_like_missing_thread(error_text: str) -> bool:
@@ -227,11 +267,11 @@ async def run_codex_ticket(
     on_thread_started: Callable[[str], Awaitable[None]],
     on_step: StepCallback,
 ) -> CodexRunResult:
-    """将单张票据发往 Codex Sidecar 容器执行并实时消费 NDJSON 事件流。"""
+    """将单张票据发往 Pi Sidecar 容器执行并实时消费 NDJSON 事件流。"""
     runner_url = resolved_codex_runner_url()
     if not runner_url:
         raise RuntimeError(
-            "已启用 Codex 容器后端，但未配置 CODEX_RUNNER_URL（如 http://codex:8099）"
+            "已启用容器 Worker 后端，但未配置 CODEX_RUNNER_URL（如 http://codex:8099）"
         )
     if not endpoint.api_key:
         raise RuntimeError(f"模型 {endpoint.name} 对应的服务商未配置 API Key")
@@ -262,8 +302,10 @@ async def run_codex_ticket(
                 "prompt": current_prompt,
                 "agents_md": agents_md,
                 "model": endpoint.name,
-                "base_url": endpoint.base_url,
+                "base_url": endpoint.resolved_base_url,
                 "api_key": endpoint.api_key,
+                "api_type": endpoint.resolved_api_type,
+                "vision": endpoint.supports_vision,
                 "proxy": endpoint.proxy,
                 "web_search": runtime_config.worker_web_search,
                 "reasoning_effort": runtime_config.codex_reasoning_effort,
@@ -297,7 +339,7 @@ async def run_codex_ticket(
                 if resp.status_code >= 400:
                     body = (await resp.aread()).decode("utf-8", errors="replace")
                     raise RuntimeError(
-                        f"Codex Sidecar 返回 HTTP {resp.status_code}: {body[:500]}"
+                        f"Wiki Sidecar 返回 HTTP {resp.status_code}: {body[:500]}"
                     )
 
                 async for raw_line in resp.aiter_lines():
@@ -315,12 +357,23 @@ async def run_codex_ticket(
                         continue
 
                     etype = event.get("type")
-                    if etype == "thread.started":
+                    if etype == "session":
+                        sid = str(event.get("id", "")).strip()
+                        if sid and sid != result.thread_id:
+                            result.thread_id = sid
+                            await on_thread_started(sid)
+                    elif etype == "thread.started":
                         tid = str(event.get("thread_id", "")).strip()
                         if tid:
                             result.thread_id = tid
                             await on_thread_started(tid)
-                    elif etype in {"item.started", "item.completed"}:
+                    elif etype in {
+                        "tool_execution_start",
+                        "tool_execution_end",
+                        "compaction_start",
+                        "item.started",
+                        "item.completed",
+                    }:
                         entries = _extract_codex_trace(event)
                         item = event.get("item")
                         if (
@@ -333,14 +386,37 @@ async def run_codex_ticket(
                                 result.final_output = text
                         if entries:
                             result.step_cursor += len(entries)
-                            if any(
+                            if etype == "tool_execution_start" or any(
                                 e["tool"] in {"bash", "file_change", "web_search"}
-                                or e["tool"].startswith("mcp:")
                                 for e in entries
                             ):
                                 result.tool_calls += len(entries)
                             result.trace = (result.trace + entries)[-40:]
                             await on_step(result.trace, result.step_cursor)
+                    elif etype == "turn_end":
+                        msg = event.get("message")
+                        if isinstance(msg, dict) and msg.get("role") == "assistant":
+                            attempt_turns += 1
+                            result.turns += 1
+                            usage = msg.get("usage")
+                            if isinstance(usage, dict):
+                                uncached = int(usage.get("input") or 0)
+                                cached = int(usage.get("cacheRead") or 0)
+                                result.input_tokens += uncached + cached
+                                result.cached_input_tokens += cached
+                                result.output_tokens += int(usage.get("output") or 0)
+                            text = _extract_pi_assistant_text(msg)
+                            if text:
+                                result.final_output = text
+                            stop_reason = str(msg.get("stopReason") or "")
+                            if stop_reason == "error":
+                                turn_error = str(
+                                    msg.get("errorMessage") or "模型请求失败"
+                                )
+                            elif stop_reason and stop_reason != "aborted":
+                                turn_error = None
+                    elif etype == "auto_retry_end" and not event.get("success"):
+                        turn_error = str(event.get("finalError") or "自动重试后仍失败")
                     elif etype == "turn.completed":
                         attempt_turns += 1
                         result.turns += 1
@@ -356,14 +432,14 @@ async def run_codex_ticket(
                         if isinstance(err, dict):
                             turn_error = str(err.get("message") or err)
                         else:
-                            turn_error = str(err or "Codex turn failed")
+                            turn_error = str(err or "turn failed")
                     elif etype == "error":
                         msg = str(event.get("message") or "")
                         if msg and not msg.startswith("Reconnecting"):
                             turn_error = msg
                     elif etype == "runner.timeout":
                         result.timed_out = True
-                        turn_error = f"Codex 执行超时（>{event.get('timeout_sec')}s）"
+                        turn_error = f"容器执行超时（>{event.get('timeout_sec')}s）"
                     elif etype == "runner.exit":
                         result.returncode = int(event.get("returncode") or 0)
                         result.cancelled = bool(event.get("cancelled", False))
@@ -371,7 +447,7 @@ async def run_codex_ticket(
                             result.timed_out = True
                         stderr_tail = str(event.get("stderr_tail") or "")
 
-            # 若旧 thread_id 在容器里已被清理，自动退回全新上下文重跑一次
+            # 若旧会话文件不存在，自动退回全新会话重跑一次
             if (
                 attempt_idx == 0
                 and thread_id
@@ -381,8 +457,7 @@ async def run_codex_ticket(
                 and _looks_like_missing_thread(f"{turn_error or ''}\n{stderr_tail}")
             ):
                 logger.warning(
-                    f"工单 #{ticket.id} 旧 Codex 会话 {thread_id} 不存在，"
-                    "退回全新会话重跑"
+                    f"工单 #{ticket.id} 旧容器会话 {thread_id} 不存在，退回全新会话重跑"
                 )
                 result.thread_id = None
                 attempts.append((None, fresh_fallback_prompt))
@@ -392,9 +467,9 @@ async def run_codex_ticket(
                 if turn_error:
                     result.error = turn_error
                 elif result.returncode not in (None, 0):
-                    detail = stderr_tail.strip() or f"codex 退出码 {result.returncode}"
+                    detail = stderr_tail.strip() or f"退出码 {result.returncode}"
                     result.error = (
-                        f"Codex 执行失败（exit={result.returncode}）：{detail[-800:]}"
+                        f"容器执行失败（exit={result.returncode}）：{detail[-800:]}"
                     )
             break
 
@@ -410,7 +485,7 @@ async def run_codex_ticket(
 
 
 async def cancel_codex_ticket(ticket_id: int) -> bool:
-    """通知 Codex Sidecar 终止指定工单的正在运行进程组。"""
+    """通知 Sidecar 终止指定工单的正在运行进程组。"""
     runner_url = resolved_codex_runner_url()
     if not runner_url:
         return False
@@ -422,14 +497,12 @@ async def cancel_codex_ticket(ticket_id: int) -> bool:
             )
         return resp.is_success
     except Exception as e:
-        logger.opt(exception=e).warning(
-            f"通知 Codex Sidecar 取消工单 #{ticket_id} 失败"
-        )
+        logger.opt(exception=e).warning(f"通知 Sidecar 取消工单 #{ticket_id} 失败")
         return False
 
 
 async def get_codex_health() -> dict[str, Any] | None:
-    """探测 Codex Sidecar 健康状态与工具版本。"""
+    """探测 Sidecar 健康状态与工具版本。"""
     runner_url = resolved_codex_runner_url()
     if not runner_url:
         return None
@@ -440,5 +513,5 @@ async def get_codex_health() -> dict[str, Any] | None:
         data = resp.json()
         return data if isinstance(data, dict) else None
     except Exception as e:
-        logger.debug(f"Codex Sidecar 健康检查失败：{e}")
+        logger.debug(f"Sidecar 健康检查失败：{e}")
         return None

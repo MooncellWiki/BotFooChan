@@ -1,14 +1,16 @@
-"""Codex Wiki Worker Sidecar HTTP Runner。
+"""Wiki Worker Sidecar HTTP Runner（基于 ``@mariozechner/pi-coding-agent``）。
 
-为 BotFooChan 的 SuperAgent 提供容器内隔离的 Codex CLI 执行服务：
-- 仅在 Docker 内网暴露 8099 端口，所有业务接口支持 Bearer Token 校验；
-- 按工单在 ``/data/workspaces/ticket-{id}`` 准备独立工作区、只读工具软链
-  （``tools/seraph``、``tools/fgo-wikibot``、``shared``）、工单专属
-  ``AGENTS.md`` 与隔离的 ``$CODEX_HOME/config.toml``；
-- ``config.toml`` 开启 ``shell_environment_policy.ignore_default_excludes = false``，
-  阻止 ``CODEX_API_KEY`` 等密钥暴露给子 Shell；MediaWiki 凭据永不进入容器；
-- 以 ``codex exec --json`` / ``codex exec resume <thread_id> --json`` 执行并将
-  NDJSON 事件流实时透传回 BotFooChan，附带心跳保活、超时兜底与进程组级取消。
+为 BotFooChan 的 SuperAgent 提供容器内隔离的 Pi Coding Agent 执行服务：
+- 仅在 Docker 内网暴露 8099 端口，业务接口支持 Bearer Token 校验；
+- 走标准 OpenAI Responses / Chat Completions / Anthropic Messages API，
+  不受 Codex BYOK 限制，支持任意自定义模型（GPT / DeepSeek / Kimi / Claude）；
+- 按工单在 ``/data/workspaces/ticket-{id}`` 准备独立工作区、工具软链
+  （``tools/seraph``、``tools/fgo-wikibot``、``shared``）、工单专属 ``AGENTS.md``
+  与隔离的 ``.pi/agent/{models,settings}.json``；
+- MediaWiki 凭据永不进入容器，且子 Shell 通过 ``shellCommandPrefix`` 清除
+  LLM API Key 环境变量；
+- 以 ``pi --mode json -p`` 执行并将精简后的 NDJSON 事件流实时透传回 BotFooChan，
+  附带心跳保活、超时兜底与进程组级取消。
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ import shutil
 import signal
 import subprocess
 import time
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 from fastapi.responses import StreamingResponse
@@ -42,15 +44,29 @@ WORKSPACE_TTL_HOURS = int(os.environ.get("WORKSPACE_TTL_HOURS", "168"))
 MAX_WORKSPACES = int(os.environ.get("MAX_WORKSPACES", "60"))
 HEARTBEAT_INTERVAL_SEC = 15.0
 
+_PI_API_MAP: dict[str, str] = {
+    "responses": "openai-responses",
+    "chat": "openai-completions",
+    "anthropic": "anthropic-messages",
+}
+
 _SENSITIVE_INHERITED_VARS = frozenset(
     {
         "CODEX_RUNNER_TOKEN",
         "CODEX_API_KEY",
+        "BOTFOOCHAN_LLM_API_KEY",
         "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "MOONSHOT_API_KEY",
+        "KIMI_API_KEY",
         "WIKI_USERNAME",
         "WIKI_PASSWORD",
     }
 )
+
+# Pi 的流式 token delta 事件体量很大，过滤后再转发给 BotFooChan，保留完整生命周期事件
+_IGNORED_PI_EVENT_TYPES = frozenset({"message_update", "tool_execution_update"})
 
 
 def _read_rev(path: Path) -> str:
@@ -60,12 +76,29 @@ def _read_rev(path: Path) -> str:
         return "unknown"
 
 
-def _detect_codex_version() -> str:
+def _detect_pi_version() -> str:
+    pkg_json = Path(
+        "/opt/pi-cli/node_modules/@mariozechner/pi-coding-agent/package.json"
+    )
+    if pkg_json.is_file():
+        try:
+            ver = str(
+                json.loads(pkg_json.read_text(encoding="utf-8")).get("version", "")
+            )
+            if ver:
+                return f"pi {ver}"
+        except Exception:
+            pass
     try:
         out = subprocess.check_output(
-            ["codex", "--version"], stderr=subprocess.DEVNULL, text=True, timeout=5
+            ["pi", "--version"],
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=10,
+            env={**os.environ, "PI_OFFLINE": "1", "PI_TELEMETRY": "0"},
         )
-        return out.strip()
+        ver = out.strip().splitlines()[-1] if out.strip() else ""
+        return f"pi {ver}" if ver else "pi unknown"
     except Exception as e:
         return f"unavailable ({e})"
 
@@ -98,7 +131,7 @@ def _detect_seraph_status() -> tuple[bool, str | None]:
         return True, "mounted"
 
 
-CODEX_VERSION = _detect_codex_version()
+PI_VERSION = _detect_pi_version()
 FGO_WIKIBOT_REV = _read_rev(TOOLS_DIR / "fgo-wikibot.rev")
 
 
@@ -170,8 +203,23 @@ def _ensure_symlink(link_path: Path, target: Path) -> None:
     link_path.symlink_to(target)
 
 
-def _prepare_workspace(req: RunRequest) -> tuple[Path, Path, Path, Path]:
-    """初始化或刷新单张工单的隔离工作区、Codex 配置与受限运行时凭据文件。"""
+def _find_pi_session(sessions_dir: Path, session_id: str | None) -> str | None:
+    """仅当对应 Pi 会话文件存在于当前工单 sessions 目录时才启用 --session 续跑。"""
+    if not session_id or not session_id.strip():
+        return None
+    sid = session_id.strip()
+    if not sessions_dir.is_dir():
+        return None
+    for entry in sessions_dir.iterdir():
+        if entry.is_file() and entry.suffix == ".jsonl" and sid in entry.name:
+            return str(entry)
+    return None
+
+
+def _prepare_workspace(
+    req: RunRequest,
+) -> tuple[Path, Path, Path, Path, Path]:
+    """初始化或刷新单张工单的隔离工作区、Pi 模型/设置文件与短时网关凭据。"""
     workspace = WORKSPACES_DIR / f"ticket-{req.ticket_id}"
     for sub in ("pages", "scratch", "out", "tools"):
         (workspace / sub).mkdir(parents=True, exist_ok=True)
@@ -187,33 +235,58 @@ def _prepare_workspace(req: RunRequest) -> tuple[Path, Path, Path, Path]:
 
     (workspace / "AGENTS.md").write_text(req.agents_md, encoding="utf-8")
 
-    codex_home = workspace / ".codex"
-    codex_home.mkdir(parents=True, exist_ok=True)
-    config_lines = [
-        f"model = {_toml_str(req.model)}",
-        'model_provider = "botfoochan"',
-        f"web_search = {_toml_str('live' if req.web_search else 'disabled')}",
-    ]
-    if req.reasoning_effort:
-        config_lines.append(
-            f"model_reasoning_effort = {_toml_str(req.reasoning_effort)}"
-        )
-    config_lines.extend(
-        [
-            "",
-            "[model_providers.botfoochan]",
-            'name = "BotFooChan"',
-            f"base_url = {_toml_str(req.base_url.rstrip('/'))}",
-            'env_key = "CODEX_API_KEY"',
-            'wire_api = "responses"',
-            "",
-            "[shell_environment_policy]",
-            'inherit = "all"',
-            "ignore_default_excludes = false",
-            "",
-        ]
+    pi_agent_dir = workspace / ".pi" / "agent"
+    pi_sessions_dir = workspace / ".pi" / "sessions"
+    pi_agent_dir.mkdir(parents=True, exist_ok=True)
+    pi_sessions_dir.mkdir(parents=True, exist_ok=True)
+
+    pi_api = _PI_API_MAP.get(req.api_type, "openai-responses")
+    enable_reasoning = bool(req.reasoning_effort) or pi_api == "openai-responses"
+    model_entry: dict[str, Any] = {
+        "id": req.model,
+        "name": req.model,
+        "reasoning": enable_reasoning,
+        "input": ["text", "image"] if req.vision else ["text"],
+        "contextWindow": 272000,
+        "maxTokens": 32768,
+    }
+    models_cfg = {
+        "providers": {
+            "botfoochan": {
+                "baseUrl": req.base_url.rstrip("/"),
+                "api": pi_api,
+                "apiKey": "BOTFOOCHAN_LLM_API_KEY",
+                "models": [model_entry],
+            }
+        }
+    }
+    (pi_agent_dir / "models.json").write_text(
+        json.dumps(models_cfg, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
     )
-    (codex_home / "config.toml").write_text("\n".join(config_lines), encoding="utf-8")
+
+    settings_cfg: dict[str, Any] = {
+        "quietStartup": True,
+        "enableInstallTelemetry": False,
+        "compaction": {
+            "enabled": True,
+            "reserveTokens": 16384,
+            "keepRecentTokens": 20000,
+        },
+        "retry": {
+            "enabled": True,
+            "maxRetries": 3,
+            "baseDelayMs": 2000,
+        },
+        "shellCommandPrefix": (
+            "unset BOTFOOCHAN_LLM_API_KEY OPENAI_API_KEY "
+            "ANTHROPIC_API_KEY DEEPSEEK_API_KEY CODEX_API_KEY"
+        ),
+    }
+    (pi_agent_dir / "settings.json").write_text(
+        json.dumps(settings_cfg, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
 
     runtime_file = RUNTIME_DIR / f"ticket-{req.ticket_id}.json"
     runtime_payload = {
@@ -228,7 +301,7 @@ def _prepare_workspace(req: RunRequest) -> tuple[Path, Path, Path, Path]:
     with contextlib.suppress(OSError):
         runtime_file.chmod(0o600)
 
-    return workspace, codex_home, runtime_file, wikibot_cfg
+    return workspace, pi_agent_dir, pi_sessions_dir, runtime_file, wikibot_cfg
 
 
 def _terminate_process_group(
@@ -281,6 +354,8 @@ class RunRequest(BaseModel):
     model: str = Field(min_length=1)
     base_url: str = Field(min_length=1)
     api_key: str = Field(min_length=1)
+    api_type: Literal["responses", "chat", "anthropic"] = "responses"
+    vision: bool = False
     proxy: str | None = None
     web_search: bool = False
     reasoning_effort: str | None = None
@@ -290,7 +365,7 @@ class RunRequest(BaseModel):
     timeout_sec: int = Field(default=900, ge=60, le=3600)
 
 
-app = FastAPI(title="BotFooChan Codex Wiki Runner", docs_url=None, redoc_url=None)
+app = FastAPI(title="BotFooChan Pi Wiki Runner", docs_url=None, redoc_url=None)
 
 
 def _count_workspaces() -> int:
@@ -308,7 +383,9 @@ async def health() -> dict[str, Any]:
     seraph_mounted, seraph_rev = _detect_seraph_status()
     return {
         "ok": True,
-        "codex_version": CODEX_VERSION,
+        "harness": "pi",
+        "pi_version": PI_VERSION,
+        "codex_version": PI_VERSION,
         "seraph_mounted": seraph_mounted,
         "seraph_rev": seraph_rev,
         "fgo_wikibot_rev": FGO_WIKIBOT_REV,
@@ -322,44 +399,47 @@ async def start_run(req: RunRequest) -> StreamingResponse:
     if req.ticket_id in _active_runs:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            f"Ticket #{req.ticket_id} already has an active Codex run",
+            f"Ticket #{req.ticket_id} already has an active run",
         )
 
     _prune_old_workspaces()
-    workspace, codex_home, runtime_file, wikibot_cfg = _prepare_workspace(req)
+    workspace, pi_agent_dir, pi_sessions_dir, runtime_file, wikibot_cfg = (
+        _prepare_workspace(req)
+    )
 
-    # 只有在原工单 .codex 目录已有会话记录时才走 resume，避免误用失效 thread_id
-    use_resume = bool(req.thread_id and req.thread_id.strip())
-    if use_resume and req.thread_id:
-        cmd = [
-            "codex",
-            "exec",
-            "resume",
-            req.thread_id.strip(),
-            "--json",
-            "--dangerously-bypass-approvals-and-sandbox",
-            "--skip-git-repo-check",
-            "-m",
-            req.model,
-            "-",
-        ]
-    else:
-        cmd = [
-            "codex",
-            "exec",
-            "--json",
-            "--dangerously-bypass-approvals-and-sandbox",
-            "--skip-git-repo-check",
-            "-C",
-            str(workspace),
-            "-m",
-            req.model,
-            "-",
-        ]
+    session_file = _find_pi_session(pi_sessions_dir, req.thread_id)
+    use_resume = session_file is not None
+
+    cmd = [
+        "pi",
+        "--mode",
+        "json",
+        "-p",
+        "--offline",
+        "--no-extensions",
+        "--no-skills",
+        "--no-prompt-templates",
+        "--no-themes",
+        "--session-dir",
+        str(pi_sessions_dir),
+        "--provider",
+        "botfoochan",
+        "--model",
+        req.model,
+        "--tools",
+        "read,bash,edit,write,grep,find,ls",
+    ]
+    if req.reasoning_effort:
+        cmd.extend(["--thinking", req.reasoning_effort])
+    if session_file is not None:
+        cmd.extend(["--session", session_file])
 
     env = {k: v for k, v in os.environ.items() if k not in _SENSITIVE_INHERITED_VARS}
-    env["CODEX_HOME"] = str(codex_home)
-    env["CODEX_API_KEY"] = req.api_key
+    env["PI_CODING_AGENT_DIR"] = str(pi_agent_dir)
+    env["PI_OFFLINE"] = "1"
+    env["PI_TELEMETRY"] = "0"
+    env["PI_SKIP_VERSION_CHECK"] = "1"
+    env["BOTFOOCHAN_LLM_API_KEY"] = req.api_key
     env["WIKI_RUNTIME_FILE"] = str(runtime_file)
     env["SERAPH_STORAGE_DIR"] = str(SHARED_DIR / "seraph")
     env["SERAPH_ASSETS_DIR"] = str(TOOLS_DIR / "seraph" / "assets")
@@ -414,8 +494,18 @@ async def start_run(req: RunRequest) -> StreamingResponse:
                     if not raw:
                         break
                     line = raw.decode("utf-8", errors="replace").strip()
-                    if line:
-                        await queue.put(line)
+                    if not line:
+                        continue
+                    try:
+                        parsed = json.loads(line)
+                        if (
+                            isinstance(parsed, dict)
+                            and parsed.get("type") in _IGNORED_PI_EVENT_TYPES
+                        ):
+                            continue
+                    except json.JSONDecodeError:
+                        pass
+                    await queue.put(line)
             finally:
                 await queue.put(None)
 
@@ -439,6 +529,7 @@ async def start_run(req: RunRequest) -> StreamingResponse:
                 json.dumps(
                     {
                         "type": "runner.started",
+                        "harness": "pi",
                         "ticket_id": req.ticket_id,
                         "resumed": use_resume,
                         "workspace": str(workspace),
