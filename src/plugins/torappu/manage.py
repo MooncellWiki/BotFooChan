@@ -2,6 +2,7 @@ import httpx
 from nonebot import logger
 from nonebot.permission import SUPERUSER
 from nonebot_plugin_alconna import Alconna, Args, Match, Option, on_alconna
+from pydantic import ValidationError
 
 from src.providers.gamedata import torappu
 
@@ -56,14 +57,14 @@ async def handle_relaunch(
     elif index > 0:
         prev = versions[index - 1]
     else:
-        await relaunch.finish(f"版本 {target['resVersion']} 没有上一版本，请手动指定")
+        await relaunch.finish(f"版本 {target.res_version} 没有上一版本，请手动指定")
 
     try:
         result = await torappu.launch_container(
-            target["clientVersion"],
-            target["resVersion"],
-            prev["clientVersion"],
-            prev["resVersion"],
+            target.client_version,
+            target.res_version,
+            prev.client_version,
+            prev.res_version,
             include_path.result if include_path.available else None,
             exclude_path.result if exclude_path.available else None,
         )
@@ -75,11 +76,16 @@ async def handle_relaunch(
     except httpx.HTTPError as e:
         logger.opt(colors=True, exception=e).error("发起 torappu 重跑出错")
         await relaunch.finish(f"发起重跑失败，请稍后重试：\n{e!r}")
+    except (ValidationError, ValueError) as e:
+        logger.opt(colors=True, exception=e).error("解析 torappu 重跑返回出错")
+        await relaunch.finish(
+            "重跑请求已发出，但接口返回格式异常，请确认容器是否已启动"
+        )
 
     await relaunch.finish(
         "已发起重跑：\n"
-        f"{prev['clientVersion']} / {prev['resVersion']}\n"
-        f"→ {target['clientVersion']} / {target['resVersion']}\n"
-        f"容器：{result['container_name']}\n"
-        f"状态：{result['status']}"
+        f"{prev.client_version} / {prev.res_version}\n"
+        f"→ {target.client_version} / {target.res_version}\n"
+        f"容器：{result.container_name}\n"
+        f"状态：{result.status}"
     )

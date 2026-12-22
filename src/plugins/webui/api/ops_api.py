@@ -6,7 +6,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, HTTPException, Query, status
 import httpx
 import nonebot
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from src.plugins.webui import logs
 from src.plugins.webui.auth import CurrentAdmin
@@ -205,13 +205,27 @@ async def list_torappu_versions(
     limit: Annotated[int, Query(ge=1, le=200)] = 30,
 ) -> list[TorappuVersion]:
     """最近的版本，新的在前"""
-    versions = await _torappu().list_versions()
+    try:
+        versions = await _torappu().list_versions()
+    except httpx.HTTPStatusError as e:
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            f"torappu 返回 {e.response.status_code}：{e.response.text[:500]}",
+        ) from e
+    except httpx.HTTPError as e:
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, f"连不上 torappu：{e!r}"
+        ) from e
+    except (ValidationError, ValueError) as e:
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, f"torappu 返回格式异常：{e}"
+        ) from e
     return [
         TorappuVersion(
-            id=int(v["id"]),
-            client_version=str(v["clientVersion"]),
-            res_version=str(v["resVersion"]),
-            raw=v,
+            id=v.id,
+            client_version=v.client_version,
+            res_version=v.res_version,
+            raw=v.model_dump(by_alias=True),
         )
         for v in reversed(versions[-limit:])
     ]
@@ -236,17 +250,32 @@ async def relaunch_torappu(body: RelaunchIn, admin: CurrentAdmin) -> RelaunchRes
     source = _torappu()
     if not source.torappu_config.torappu_auth_token:
         raise unavailable("没配 torappu 的 token，发起不了重跑")
-    versions = {int(v["id"]): v for v in await source.list_versions()}
+    try:
+        version_list = await source.list_versions()
+    except httpx.HTTPStatusError as e:
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            f"torappu 返回 {e.response.status_code}：{e.response.text[:500]}",
+        ) from e
+    except httpx.HTTPError as e:
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, f"连不上 torappu：{e!r}"
+        ) from e
+    except (ValidationError, ValueError) as e:
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, f"torappu 返回格式异常：{e}"
+        ) from e
+    versions = {v.id: v for v in version_list}
     target = versions.get(body.version_id)
     prev = versions.get(body.prev_version_id)
     if target is None or prev is None:
         raise bad_request("选的版本不存在")
     try:
         result = await source.launch_container(
-            target["clientVersion"],
-            target["resVersion"],
-            prev["clientVersion"],
-            prev["resVersion"],
+            target.client_version,
+            target.res_version,
+            prev.client_version,
+            prev.res_version,
             body.include or None,
             body.exclude or None,
         )
@@ -259,19 +288,36 @@ async def relaunch_torappu(body: RelaunchIn, admin: CurrentAdmin) -> RelaunchRes
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY, f"连不上 torappu：{e!r}"
         ) from e
+    except (ValidationError, ValueError) as e:
+        await audit(
+            actor(admin),
+            "torappu",
+            "relaunch_unparsed_response",
+            {
+                "from": prev.res_version,
+                "to": target.res_version,
+                "include": body.include,
+                "exclude": body.exclude,
+                "error": str(e)[:500],
+            },
+        )
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            f"重跑请求可能已生效，但 torappu 返回格式异常：{e}",
+        ) from e
     await audit(
         actor(admin),
         "torappu",
         "relaunch",
         {
-            "from": prev["resVersion"],
-            "to": target["resVersion"],
+            "from": prev.res_version,
+            "to": target.res_version,
             "include": body.include,
             "exclude": body.exclude,
         },
     )
     return RelaunchResult(
-        container_name=str(result.get("container_name", "")),
-        status=str(result.get("status", "")),
-        raw=result,
+        container_name=result.container_name,
+        status=result.status,
+        raw=result.model_dump(by_alias=True),
     )
