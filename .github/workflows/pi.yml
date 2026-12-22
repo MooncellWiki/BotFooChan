@@ -23,6 +23,10 @@ on:
         description: "MooncellWiki/fgo-wikibot 分支或标签（留空用默认分支）"
         required: false
         default: ""
+      torappu_ref:
+        description: "MooncellWiki/torappu 分支或标签（留空用默认分支）"
+        required: false
+        default: ""
 
 concurrency:
   group: pi-sidecar-${{ github.ref }}
@@ -32,7 +36,48 @@ env:
   IMAGE: starheart/botfoochan-pi
 
 jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      fgo_wikibot_sha: ${{ steps.refs.outputs.fgo_wikibot_sha }}
+      torappu_sha: ${{ steps.refs.outputs.torappu_sha }}
+    steps:
+      - name: Resolve upstream commits
+        id: refs
+        env:
+          FGO_REF: ${{ inputs.fgo_wikibot_ref || '' }}
+          TORAPPU_REF: ${{ inputs.torappu_ref || '' }}
+        run: |
+          set -euo pipefail
+          resolve_sha() {
+            local repo="$1" ref="$2" out="" sha=""
+            if [ -z "$ref" ] || [ "$ref" = "HEAD" ]; then
+              out=$(git ls-remote "$repo" HEAD) || return 1
+              sha=$(printf '%s\n' "$out" | awk 'NR==1 {print $1}')
+            elif [[ "$ref" =~ ^[0-9a-fA-F]{40}$ ]]; then
+              sha="$ref"
+            else
+              out=$(git ls-remote "$repo" "refs/tags/${ref}^{}" "refs/tags/${ref}" "refs/heads/${ref}") || return 1
+              sha=$(printf '%s\n' "$out" | awk -v r="$ref" '
+                $2 == "refs/tags/" r "^{}" { print $1; found=1; exit }
+                $2 == "refs/tags/" r && !tag { tag=$1 }
+                $2 == "refs/heads/" r && !head { head=$1 }
+                END { if (!found) print (tag ? tag : head) }
+              ')
+            fi
+            if [[ ! "$sha" =~ ^[0-9a-fA-F]{40}$ ]]; then
+              echo "Failed to resolve ${repo} (${ref:-HEAD}) to a 40-char commit SHA" >&2
+              return 1
+            fi
+            printf '%s' "$sha"
+          }
+          fgo_wikibot_sha=$(resolve_sha https://github.com/MooncellWiki/fgo-wikibot.git "$FGO_REF")
+          torappu_sha=$(resolve_sha https://github.com/MooncellWiki/torappu.git "$TORAPPU_REF")
+          echo "fgo_wikibot_sha=${fgo_wikibot_sha}" >> "$GITHUB_OUTPUT"
+          echo "torappu_sha=${torappu_sha}" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: resolve
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -70,7 +115,8 @@ jobs:
           platforms: ${{ matrix.platform }}
           build-args: |
             PI_VERSION=${{ inputs.pi_version || 'latest' }}
-            FGO_WIKIBOT_REF=${{ inputs.fgo_wikibot_ref || '' }}
+            FGO_WIKIBOT_REF=${{ needs.resolve.outputs.fgo_wikibot_sha }}
+            TORAPPU_REF=${{ needs.resolve.outputs.torappu_sha }}
           cache-from: type=gha,scope=pi-sidecar-${{ matrix.platform }}
           cache-to: type=gha,scope=pi-sidecar-${{ matrix.platform }},mode=max
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=${{ github.event_name != 'pull_request' }}

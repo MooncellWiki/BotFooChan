@@ -24,7 +24,7 @@ services:
     restart: always
 
   pi:
-    # 由 .github/workflows/pi.yml 构建，内置 @mariozechner/pi-coding-agent、fgo-wikibot 与受控网关 CLI
+    # 由 .github/workflows/pi.yml 构建，内置 @mariozechner/pi-coding-agent、fgo-wikibot、torappu 与受控网关 CLI
     # 本地构建: ./docker/pi/build.sh
     image: starheart/botfoochan-pi:latest
     # 仅在 compose 内网暴露，不要 publish 到宿主机
@@ -45,12 +45,13 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
+    # Pi Node.js + Torappu / Seraph（UnityPy）解包存在较高峰值内存，预留 2G 避免并发 OOM
     deploy:
       resources:
         limits:
-          memory: 768M
+          memory: 2048M
         reservations:
-          memory: 128M
+          memory: 256M
     restart: always
 
   nonebot:

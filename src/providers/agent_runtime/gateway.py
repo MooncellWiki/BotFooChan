@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import secrets
 from typing import Any, Literal
 
@@ -19,13 +19,21 @@ from nonebot import logger
 from pydantic import BaseModel, Field
 
 from src.providers import web_fetch
-from src.providers.gamedata import torappu
 from src.providers.mediawiki import MediaWikiError, get_client, resolve_site_key
 
 from . import board, rules
-from .worker import WorkerOutcome
 
 GATEWAY_PATH = "/internal/agent-runtime"
+
+
+@dataclass
+class WorkerOutcome:
+    """记录单轮 Worker 通过 report/draft 工具主动上报的显式状态。"""
+
+    submitted_draft_ids: list[int] = field(default_factory=list)
+    reported_ready: str | None = None
+    reported_blocked_summary: str | None = None
+    reported_blocked_question: str | None = None
 
 
 @dataclass
@@ -34,6 +42,7 @@ class TicketGatewaySession:
     default_site: str | None
     outcome: WorkerOutcome
     token: str
+    revoked: bool = False
 
 
 _sessions: dict[str, TicketGatewaySession] = {}
@@ -46,6 +55,11 @@ def issue_ticket_session(
     default_site: str | None,
     outcome: WorkerOutcome,
 ) -> TicketGatewaySession:
+    # 同一票据同时仅允许存在一个活跃网关会话，避免旧轮残留请求污染新轮/retry
+    for old_token, old_session in list(_sessions.items()):
+        if old_session.ticket_id == ticket_id:
+            old_session.revoked = True
+            _sessions.pop(old_token, None)
     token = secrets.token_urlsafe(32)
     session = TicketGatewaySession(
         ticket_id=ticket_id,
@@ -58,7 +72,13 @@ def issue_ticket_session(
 
 
 def revoke_ticket_session(token: str) -> None:
-    _sessions.pop(token, None)
+    session = _sessions.pop(token, None)
+    if session is not None:
+        session.revoked = True
+
+
+def is_session_active(session: TicketGatewaySession) -> bool:
+    return not session.revoked and _sessions.get(session.token) is session
 
 
 def _require_session(
@@ -68,7 +88,7 @@ def _require_session(
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "缺少工单网关 Bearer Token")
     provided = authorization.removeprefix("Bearer ").strip()
     for token, session in list(_sessions.items()):
-        if secrets.compare_digest(provided, token):
+        if not session.revoked and secrets.compare_digest(provided, token):
             return session
     raise HTTPException(status.HTTP_403_FORBIDDEN, "工单网关 Token 无效或已失效")
 
@@ -161,15 +181,6 @@ class ReportIn(BaseModel):
     kind: Literal["progress", "blocked", "ready"]
     summary: str = Field(min_length=1)
     question: str | None = None
-
-
-class TorappuIn(BaseModel):
-    op: Literal["versions", "manifest", "files", "demand"]
-    limit: int = Field(default=15, ge=1, le=50)
-    keyword: str | None = None
-    version: str | None = None
-    keyword_or_dir: str | None = None
-    item_name: str | None = None
 
 
 class WebFetchIn(BaseModel):
@@ -426,13 +437,22 @@ def build_gateway_app() -> FastAPI:
                 expect_added=body.expect_added,
                 expect_removed=body.expect_removed,
                 max_removed=body.max_removed,
+                require_open=True,
+                assert_active=lambda: is_session_active(session),
             )
+        except board.TicketClosedError as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+        except LookupError as e:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(e)) from e
         except ValueError as e:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
         except MediaWikiError as e:
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(e)) from e
 
-        if draft.id not in session.outcome.submitted_draft_ids:
+        if (
+            is_session_active(session)
+            and draft.id not in session.outcome.submitted_draft_ids
+        ):
             session.outcome.submitted_draft_ids.append(draft.id)
         logger.info(
             f"Pi Worker 提交草稿 #{draft.id}（票据 #{session.ticket_id}）："
@@ -492,13 +512,21 @@ def build_gateway_app() -> FastAPI:
     ) -> dict[str, Any]:
         try:
             draft = await board.withdraw_draft(
-                session.ticket_id, draft_id, reason=reason, actor="worker"
+                session.ticket_id,
+                draft_id,
+                reason=reason,
+                actor="worker",
+                require_open=True,
+                assert_active=lambda: is_session_active(session),
             )
         except LookupError as e:
             raise HTTPException(status.HTTP_404_NOT_FOUND, str(e)) from e
         except ValueError as e:
             raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
-        if draft_id in session.outcome.submitted_draft_ids:
+        if (
+            is_session_active(session)
+            and draft_id in session.outcome.submitted_draft_ids
+        ):
             session.outcome.submitted_draft_ids.remove(draft_id)
         return {
             "ok": True,
@@ -512,80 +540,65 @@ def build_gateway_app() -> FastAPI:
         body: ReportIn,
         session: TicketGatewaySession = Depends(_require_session),
     ) -> dict[str, Any]:
-        if body.kind == "progress":
-            row = await board.add_report(
-                session.ticket_id,
-                kind="progress",
-                summary=body.summary,
-                actor="worker",
-            )
-            return {"ok": True, "report_id": row.id, "kind": row.kind}
+        def _active_check() -> bool:
+            return is_session_active(session)
 
-        if body.kind == "blocked":
-            if not (body.question and body.question.strip()):
-                raise HTTPException(
-                    status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    "blocked 报告必须提供 question",
-                )
-            row = await board.add_report(
-                session.ticket_id,
-                kind="blocked",
-                summary=body.summary,
-                question=body.question,
-                actor="worker",
-                outcome="blocked",
-                mark_undelivered=True,
-            )
-            session.outcome.reported_blocked_summary = body.summary.strip()
-            session.outcome.reported_blocked_question = body.question.strip()
-            return {"ok": True, "report_id": row.id, "kind": row.kind}
-
-        # ready
-        row = await board.add_report(
-            session.ticket_id,
-            kind="ready",
-            summary=body.summary,
-            actor="worker",
-            outcome=(
-                "waiting_approval" if session.outcome.submitted_draft_ids else "ready"
-            ),
-            mark_undelivered=True,
-        )
-        session.outcome.reported_ready = body.summary.strip()
-        return {"ok": True, "report_id": row.id, "kind": row.kind}
-
-    @api.post("/torappu")
-    async def query_torappu(
-        body: TorappuIn,
-        _session: TicketGatewaySession = Depends(_require_session),
-    ) -> dict[str, Any]:
         try:
-            if body.op == "versions":
-                versions = await torappu.list_versions()
-                return {"versions": versions[-body.limit :]}
-            if body.op == "manifest":
-                if not body.keyword:
-                    raise HTTPException(status.HTTP_400_BAD_REQUEST, "缺少 keyword")
-                ver = await torappu.resolve_version(body.version)
-                rows = await torappu.search_manifest(int(ver["id"]), body.keyword)
-                return {"version": ver["resVersion"], "matches": rows[:80]}
-            if body.op == "files":
-                if not body.keyword_or_dir:
+            if body.kind == "progress":
+                row = await board.add_report(
+                    session.ticket_id,
+                    kind="progress",
+                    summary=body.summary,
+                    actor="worker",
+                    require_open=True,
+                    assert_active=_active_check,
+                )
+                return {"ok": True, "report_id": row.id, "kind": row.kind}
+
+            if body.kind == "blocked":
+                if not (body.question and body.question.strip()):
                     raise HTTPException(
-                        status.HTTP_400_BAD_REQUEST, "缺少 keyword_or_dir"
+                        status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        "blocked 报告必须提供 question",
                     )
-                if body.keyword_or_dir.endswith("/"):
-                    return {"listing": await torappu.list_files(body.keyword_or_dir)}
-                return {
-                    "matches": (await torappu.search_files(body.keyword_or_dir))[:80]
-                }
-            if not body.item_name:
-                raise HTTPException(status.HTTP_400_BAD_REQUEST, "缺少 item_name")
-            return {"demand": await torappu.get_item_demand(body.item_name)}
-        except HTTPException:
-            raise
-        except Exception as e:
-            raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(e)) from e
+                row = await board.add_report(
+                    session.ticket_id,
+                    kind="blocked",
+                    summary=body.summary,
+                    question=body.question,
+                    actor="worker",
+                    outcome="blocked",
+                    mark_undelivered=True,
+                    require_open=True,
+                    assert_active=_active_check,
+                )
+                if is_session_active(session):
+                    session.outcome.reported_blocked_summary = body.summary.strip()
+                    session.outcome.reported_blocked_question = body.question.strip()
+                return {"ok": True, "report_id": row.id, "kind": row.kind}
+
+            # ready
+            row = await board.add_report(
+                session.ticket_id,
+                kind="ready",
+                summary=body.summary,
+                actor="worker",
+                outcome=(
+                    "waiting_approval"
+                    if session.outcome.submitted_draft_ids
+                    else "ready"
+                ),
+                mark_undelivered=True,
+                require_open=True,
+                assert_active=_active_check,
+            )
+            if is_session_active(session):
+                session.outcome.reported_ready = body.summary.strip()
+            return {"ok": True, "report_id": row.id, "kind": row.kind}
+        except board.TicketClosedError as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+        except LookupError as e:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(e)) from e
 
     @api.post("/web/fetch")
     async def fetch_web(

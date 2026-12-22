@@ -225,16 +225,19 @@ def register(agent: Agent[Any, Any], ctx: SuperToolContext) -> None:
     async def tell_worker(instruction: str, ticket_id: int | None = None) -> str:
         """向正在执行、等待回答或待审草稿需要修改的工单传递补充要求/修改意见。
 
-        若工单正在运行，会在下一步边界无缝注入；若工单已暂停或处于待审状态，
-        会自动以人工保留槽冷续原 Worker 会话按新要求重改。
+        若工单正在运行，会中断当前执行轮并沿用原 Pi 会话带新指示续跑；若工单
+        已暂停或处于待审状态，会自动以人工保留槽冷续原会话按新要求重改。
         """
         tid = _resolve_ticket_id(ticket_id)
         bundle = await board.get_ticket_bundle(tid)
         if bundle is None or bundle.ticket.scope_id != ctx.scope_id:
             return f"本群未找到工单 #{tid}。"
-        return await dispatcher.tell(
-            tid, instruction, actor=f"{ctx.user_name}({ctx.user_id})"
-        )
+        try:
+            return await dispatcher.tell(
+                tid, instruction, actor=f"{ctx.user_name}({ctx.user_id})"
+            )
+        except Exception as e:
+            return f"向工单 #{tid} 传递补充指令失败：{e}"
 
     @agent.tool_plain
     async def peek_worker(ticket_id: int | None = None) -> str:

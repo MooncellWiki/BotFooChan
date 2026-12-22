@@ -22,9 +22,10 @@
 - `pages/`：存放拉取的原始与修改后 Wikitext 文件
 - `scratch/`：临时 Python 脚本、中间 JSON 与分析产物
 - `out/`：最终汇总表格、报告或校验输出
-- `shared/`：跨工单持久化共享缓存（`/data/shared`，含 `shared/seraph/` 和 `shared/atlas/`，大文件请优先复用或缓存在这里避免重复下载）
+- `shared/`：跨工单持久化共享缓存（`/data/shared`，含 `shared/seraph/`、`shared/torappu/assetbundle/` 和 `shared/atlas/`，大文件请优先复用或缓存在这里避免重复下载）
 - `tools/seraph/`：**MooncellWiki/seraph** 源码目录（`seraph` CLI 已在 `$PATH`）
 - `tools/fgo-wikibot/`：**MooncellWiki/fgo-wikibot** 源码目录（`wikibot` CLI 已在 `$PATH`，`$WIKI_CONFIG_PATH` 已自动指向本工单可写配置 `tools/fgo-wikibot.toml`）
+- `tools/torappu/`：**MooncellWiki/torappu** 源码目录（含 `OpenArknightsFBS`，`torappu` CLI 已在 `$PATH`）
 
 ### 1. 受控 MediaWiki 只读代理：`wiki-mw`（自动复用机器人登录态）
 ```bash
@@ -96,6 +97,21 @@ wikibot ce-cn plan --id 2229 --show 1
 ```
 > 重要：容器内**刻意未配置** `WIKI_USERNAME` / `WIKI_PASSWORD`，因此 `wikibot` 仅用于只读查询、扫描、预演与复用代码库；所有实际页面修改均须产出文件后通过 `wiki-draft submit` 送审，切勿尝试执行 `wikibot apply`。
 
-### 6. PRTS 解包与浏览器辅助
-- PRTS 明日方舟解包：`wiki-torappu versions|manifest|files|demand`
+### 6. PRTS 官方解包工具：`torappu`（`tools/torappu/`）与 PRTS 资源站 API
+可直接用 `torappu` CLI 或在 Python 中 `import torappu` 解包与反查 **明日方舟国服（安卓官服）** 官方资源与配置表。当前工单的 `STORAGE_DIR` 已隔离在 `scratch/torappu/`（其中 `scratch/torappu/assetbundle/` 软链到跨工单共享缓存 `shared/torappu/assetbundle/`，下载的 AssetBundle 自动复用且并发安全），解码后的游戏数据位于 `scratch/torappu/asset/gamedata/<res_version>/`（`latest` 软链指向本工单最近一次解包版本），原始产物位于 `scratch/torappu/asset/raw/`；详细任务名与库用法见 `tools/torappu/docs/zh-CN/`：
+```bash
+# 按需解包指定版本配置表（-i 可按任务名筛选，区分大小写；GameData / ItemDemand 始终全量生成）
+torappu run <CLIENT_VERSION> <RES_VERSION> -i GameData
+# 涉及按版本 diff 过滤的资源任务（如 CharArts / MapPreview / Avg 等）时，可传 -c/-r 做增量筛选
+torappu run <CLIENT_VERSION> <RES_VERSION> -c <PREV_CLIENT> -r <PREV_RES> -i GameData,CharArts,MapPreview
+
+# 按关键词反查资源归属 AssetBundle，或拉取并导出 Prefab typetree
+# 注意：torappu lookup 未命中时仍可能返回退出码 0，请务必检查标准输出确认已命中
+torappu lookup --res <RES_VERSION> --search turdus
+torappu lookup --res <RES_VERSION> --resolve-only chararts/char_4224_turdus.ab
+torappu lookup --res <RES_VERSION> --dump scratch/dump "<asset_or_bundle>"
+```
+若需查询 PRTS 线上资源站（`https://torappu.prts.wiki`，即 `ak-asset-storage`）的历史版本、资源清单、文件目录、剧情资源或材料需求等接口，直接用 `curl` 或 Python（`httpx`）请求；完整接口定义可先拉取 OpenAPI Schema：`https://torappu.prts.wiki/api/v1/openapi.json`。
+
+### 7. 浏览器与 PDF 辅助：`wiki-web`
 - 需要 JS 渲染的 SPA 网页或 PDF 公告：`wiki-web fetch <url> [--browser] [--pdf] [-o scratch/page.txt]`（普通 API/JSON 直接用 `curl` 或 Python `httpx`）。

@@ -5,8 +5,8 @@
 - 走标准 OpenAI Responses / Chat Completions / Anthropic Messages API，
   支持任意自定义模型（GPT / DeepSeek / Kimi / Claude）；
 - 按工单在 ``/data/workspaces/ticket-{id}`` 准备独立工作区、工具软链
-  （``tools/seraph``、``tools/fgo-wikibot``、``shared``）、工单专属 ``AGENTS.md``
-  与隔离的 ``.pi/agent/{models,settings}.json``；
+  （``tools/seraph``、``tools/fgo-wikibot``、``tools/torappu``、``shared``）、
+  工单专属 ``AGENTS.md`` 与隔离的 ``.pi/agent/{models,settings}.json``；
 - MediaWiki 凭据永不进入容器，且子 Shell 通过 ``shellCommandPrefix`` 清除
   LLM API Key 环境变量；
 - 以 ``pi --mode json -p`` 执行并将精简后的 NDJSON 事件流实时透传回 BotFooChan，
@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 import contextlib
 from dataclasses import dataclass
 import json
@@ -61,6 +61,7 @@ _SENSITIVE_INHERITED_VARS = frozenset(
         "KIMI_API_KEY",
         "WIKI_USERNAME",
         "WIKI_PASSWORD",
+        "TORAPPU_AUTH_TOKEN",
     }
 )
 
@@ -132,6 +133,7 @@ def _detect_seraph_status() -> tuple[bool, str | None]:
 
 PI_VERSION = _detect_pi_version()
 FGO_WIKIBOT_REV = _read_rev(TOOLS_DIR / "fgo-wikibot.rev")
+TORAPPU_REV = _read_rev(TOOLS_DIR / "torappu.rev")
 
 
 def _require_auth(authorization: str | None = Header(default=None)) -> None:
@@ -147,8 +149,9 @@ def _require_auth(authorization: str | None = Header(default=None)) -> None:
 @dataclass
 class _ActiveRun:
     ticket_id: int
-    process: asyncio.subprocess.Process
     started_at: float
+    process: asyncio.subprocess.Process | None = None
+    run_id: str | None = None
     cancelled: bool = False
 
 
@@ -190,15 +193,35 @@ def _rewrite_fgo_wikibot_config(workspace: Path) -> Path:
     return dst
 
 
+def _move_conflict(path: Path) -> None:
+    backup = path.with_name(f"{path.name}.conflict-{secrets.token_hex(4)}")
+    path.rename(backup)
+
+
+def _ensure_real_dir(path: Path) -> None:
+    """确保受管目录为真实本地目录（非符号链接、非普通文件），冲突时备份后重建。"""
+    if path.is_symlink() or (path.exists() and not path.is_dir()):
+        _move_conflict(path)
+    path.mkdir(parents=True, exist_ok=True)
+
+
 def _ensure_symlink(link_path: Path, target: Path) -> None:
     if not target.exists():
         return
+    target_resolved = target.resolve()
     if link_path.is_symlink():
-        if link_path.resolve() == target.resolve():
-            return
+        try:
+            if link_path.resolve() == target_resolved:
+                return
+        except OSError:
+            pass
         link_path.unlink()
     elif link_path.exists():
-        return
+        if link_path.resolve() == target_resolved:
+            raise RuntimeError(
+                f"Managed symlink path {link_path} resolves to target {target}"
+            )
+        _move_conflict(link_path)
     link_path.symlink_to(target)
 
 
@@ -217,18 +240,31 @@ def _find_pi_session(sessions_dir: Path, session_id: str | None) -> str | None:
 
 def _prepare_workspace(
     req: RunRequest,
-) -> tuple[Path, Path, Path, Path, Path]:
+    *,
+    runtime_file: Path | None = None,
+) -> tuple[Path, Path, Path, Path, Path, Path]:
     """初始化或刷新单张工单的隔离工作区、Pi 模型/设置文件与短时网关凭据。"""
     workspace = WORKSPACES_DIR / f"ticket-{req.ticket_id}"
+    _ensure_real_dir(workspace)
     for sub in ("pages", "scratch", "out", "tools"):
-        (workspace / sub).mkdir(parents=True, exist_ok=True)
+        _ensure_real_dir(workspace / sub)
     (SHARED_DIR / "seraph").mkdir(parents=True, exist_ok=True)
+    (SHARED_DIR / "torappu" / "assetbundle").mkdir(parents=True, exist_ok=True)
     (SHARED_DIR / "atlas").mkdir(parents=True, exist_ok=True)
     RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
+
+    # Torappu 按工单隔离 hot_update_list 与解包输出（asset/gamedata、asset/raw），
+    # 仅共享多进程安全的 content-addressed assetbundle 下载缓存，避免并发工单互相覆盖。
+    torappu_storage = workspace / "scratch" / "torappu"
+    _ensure_real_dir(torappu_storage)
+    _ensure_symlink(
+        torappu_storage / "assetbundle", SHARED_DIR / "torappu" / "assetbundle"
+    )
 
     if (TOOLS_DIR / "seraph" / "seraph" / "__init__.py").is_file():
         _ensure_symlink(workspace / "tools" / "seraph", TOOLS_DIR / "seraph")
     _ensure_symlink(workspace / "tools" / "fgo-wikibot", TOOLS_DIR / "fgo-wikibot")
+    _ensure_symlink(workspace / "tools" / "torappu", TOOLS_DIR / "torappu")
     _ensure_symlink(workspace / "shared", SHARED_DIR)
     wikibot_cfg = _rewrite_fgo_wikibot_config(workspace)
 
@@ -287,7 +323,10 @@ def _prepare_workspace(
         encoding="utf-8",
     )
 
-    runtime_file = RUNTIME_DIR / f"ticket-{req.ticket_id}.json"
+    if runtime_file is None:
+        runtime_file = (
+            RUNTIME_DIR / f"ticket-{req.ticket_id}-{secrets.token_hex(8)}.json"
+        )
     runtime_payload = {
         "ticket_id": req.ticket_id,
         "gateway_url": req.gateway_url.rstrip("/"),
@@ -300,7 +339,14 @@ def _prepare_workspace(
     with contextlib.suppress(OSError):
         runtime_file.chmod(0o600)
 
-    return workspace, pi_agent_dir, pi_sessions_dir, runtime_file, wikibot_cfg
+    return (
+        workspace,
+        pi_agent_dir,
+        pi_sessions_dir,
+        runtime_file,
+        wikibot_cfg,
+        torappu_storage,
+    )
 
 
 def _terminate_process_group(
@@ -347,6 +393,7 @@ def _prune_old_workspaces() -> None:
 
 class RunRequest(BaseModel):
     ticket_id: int = Field(ge=1)
+    run_id: str | None = None
     session_id: str | None = None
     prompt: str = Field(min_length=1)
     fresh_prompt: str | None = None
@@ -365,6 +412,25 @@ class RunRequest(BaseModel):
 
 
 app = FastAPI(title="BotFooChan Pi Wiki Runner", docs_url=None, redoc_url=None)
+
+
+class _RunStreamingResponse(StreamingResponse):
+    """在 ASGI 生命周期外层兜底清理，确保响应头失败或未进入生成器时也不泄漏占位。"""
+
+    def __init__(
+        self,
+        *args: Any,
+        on_cleanup: Callable[[], None],
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        self._on_cleanup = on_cleanup
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._on_cleanup()
 
 
 def _count_workspaces() -> int:
@@ -387,6 +453,7 @@ async def health() -> dict[str, Any]:
         "seraph_mounted": seraph_mounted,
         "seraph_rev": seraph_rev,
         "fgo_wikibot_rev": FGO_WIKIBOT_REV,
+        "torappu_rev": TORAPPU_REV,
         "active_tickets": sorted(_active_runs),
         "workspaces_count": _count_workspaces(),
     }
@@ -400,130 +467,193 @@ async def start_run(req: RunRequest) -> StreamingResponse:
             f"Ticket #{req.ticket_id} already has an active run",
         )
 
-    _prune_old_workspaces()
-    workspace, pi_agent_dir, pi_sessions_dir, runtime_file, wikibot_cfg = (
-        _prepare_workspace(req)
-    )
-
-    session_file = _find_pi_session(pi_sessions_dir, req.session_id)
-    use_resume = session_file is not None
-    effective_prompt = req.prompt if use_resume else (req.fresh_prompt or req.prompt)
-
-    cmd = [
-        "pi",
-        "--mode",
-        "json",
-        "-p",
-        "--offline",
-        "--no-extensions",
-        "--no-skills",
-        "--no-prompt-templates",
-        "--no-themes",
-        "--session-dir",
-        str(pi_sessions_dir),
-        "--provider",
-        "botfoochan",
-        "--model",
-        req.model,
-        "--tools",
-        "read,bash,edit,write,grep,find,ls",
-    ]
-    if req.thinking:
-        cmd.extend(["--thinking", req.thinking])
-    if session_file is not None:
-        cmd.extend(["--session", session_file])
-
-    env = {k: v for k, v in os.environ.items() if k not in _SENSITIVE_INHERITED_VARS}
-    env["PI_CODING_AGENT_DIR"] = str(pi_agent_dir)
-    env["PI_OFFLINE"] = "1"
-    env["PI_TELEMETRY"] = "0"
-    env["PI_SKIP_VERSION_CHECK"] = "1"
-    env["BOTFOOCHAN_LLM_API_KEY"] = req.api_key
-    env["WIKI_RUNTIME_FILE"] = str(runtime_file)
-    env["SERAPH_STORAGE_DIR"] = str(SHARED_DIR / "seraph")
-    env["SERAPH_ASSETS_DIR"] = str(TOOLS_DIR / "seraph" / "assets")
-    env["WIKI_CONFIG_PATH"] = str(wikibot_cfg)
-    if req.default_site:
-        env["WIKI_DEFAULT_SITE"] = req.default_site
-    if req.proxy:
-        env["HTTP_PROXY"] = req.proxy
-        env["HTTPS_PROXY"] = req.proxy
-        env["ALL_PROXY"] = req.proxy
-        no_proxy = env.get("NO_PROXY", "")
-        internal_hosts = "nonebot,localhost,127.0.0.1,playwright,pi"
-        env["NO_PROXY"] = f"{no_proxy},{internal_hosts}" if no_proxy else internal_hosts
-        env["no_proxy"] = env["NO_PROXY"]
-
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        cwd=str(workspace),
-        env=env,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,
-        limit=10 * 1024 * 1024,
-    )
+    # 在任何 await / create_subprocess_exec 之前先占位，杜绝同票据并发双启
     active = _ActiveRun(
-        ticket_id=req.ticket_id, process=proc, started_at=time.monotonic()
+        ticket_id=req.ticket_id,
+        started_at=time.monotonic(),
+        run_id=req.run_id,
     )
     _active_runs[req.ticket_id] = active
+    runtime_file = RUNTIME_DIR / f"ticket-{req.ticket_id}-{secrets.token_hex(8)}.json"
+    cleaned = False
+
+    def _cleanup_sync() -> None:
+        nonlocal cleaned
+        if cleaned:
+            return
+        cleaned = True
+        if active.process is not None and active.process.returncode is None:
+            _terminate_process_group(active.process, force=True)
+        owns_slot = _active_runs.get(req.ticket_id) is active
+        if owns_slot:
+            with contextlib.suppress(OSError):
+                runtime_file.unlink(missing_ok=True)
+            _active_runs.pop(req.ticket_id, None)
+
+    try:
+        _prune_old_workspaces()
+        (
+            workspace,
+            pi_agent_dir,
+            pi_sessions_dir,
+            runtime_file,
+            wikibot_cfg,
+            torappu_storage,
+        ) = _prepare_workspace(req, runtime_file=runtime_file)
+
+        session_file = _find_pi_session(pi_sessions_dir, req.session_id)
+        use_resume = session_file is not None
+        effective_prompt = (
+            req.prompt if use_resume else (req.fresh_prompt or req.prompt)
+        )
+
+        cmd = [
+            "pi",
+            "--mode",
+            "json",
+            "-p",
+            "--offline",
+            "--no-extensions",
+            "--no-skills",
+            "--no-prompt-templates",
+            "--no-themes",
+            "--session-dir",
+            str(pi_sessions_dir),
+            "--provider",
+            "botfoochan",
+            "--model",
+            req.model,
+            "--tools",
+            "read,bash,edit,write,grep,find,ls",
+        ]
+        if req.thinking:
+            cmd.extend(["--thinking", req.thinking])
+        if session_file is not None:
+            cmd.extend(["--session", session_file])
+
+        env = {
+            k: v for k, v in os.environ.items() if k not in _SENSITIVE_INHERITED_VARS
+        }
+        env["PI_CODING_AGENT_DIR"] = str(pi_agent_dir)
+        env["PI_OFFLINE"] = "1"
+        env["PI_TELEMETRY"] = "0"
+        env["PI_SKIP_VERSION_CHECK"] = "1"
+        env["BOTFOOCHAN_LLM_API_KEY"] = req.api_key
+        env["WIKI_RUNTIME_FILE"] = str(runtime_file)
+        env["SERAPH_STORAGE_DIR"] = str(SHARED_DIR / "seraph")
+        env["SERAPH_ASSETS_DIR"] = str(TOOLS_DIR / "seraph" / "assets")
+        env["STORAGE_DIR"] = str(torappu_storage)
+        env["FBS_DIR"] = str(TOOLS_DIR / "torappu" / "OpenArknightsFBS" / "FBS")
+        env["ASSETS_DIR"] = str(TOOLS_DIR / "torappu" / "assets")
+        env["WIKI_CONFIG_PATH"] = str(wikibot_cfg)
+        if req.default_site:
+            env["WIKI_DEFAULT_SITE"] = req.default_site
+        if req.proxy:
+            env["HTTP_PROXY"] = req.proxy
+            env["HTTPS_PROXY"] = req.proxy
+            env["ALL_PROXY"] = req.proxy
+            no_proxy = env.get("NO_PROXY", "")
+            internal_hosts = "nonebot,localhost,127.0.0.1,playwright,pi"
+            env["NO_PROXY"] = (
+                f"{no_proxy},{internal_hosts}" if no_proxy else internal_hosts
+            )
+            env["no_proxy"] = env["NO_PROXY"]
+    except BaseException:
+        _cleanup_sync()
+        raise
 
     async def _stream() -> AsyncIterator[str]:
         stderr_lines: deque[str] = deque(maxlen=60)
         queue: asyncio.Queue[str | None] = asyncio.Queue()
-
-        async def _write_stdin() -> None:
-            if proc.stdin is None:
-                return
-            try:
-                proc.stdin.write(effective_prompt.encode("utf-8"))
-                await proc.stdin.drain()
-                proc.stdin.close()
-                with contextlib.suppress(Exception):
-                    await proc.stdin.wait_closed()
-            except Exception:
-                pass
-
-        async def _read_stdout() -> None:
-            assert proc.stdout is not None
-            try:
-                while True:
-                    raw = await proc.stdout.readline()
-                    if not raw:
-                        break
-                    line = raw.decode("utf-8", errors="replace").strip()
-                    if not line:
-                        continue
-                    try:
-                        parsed = json.loads(line)
-                        if (
-                            isinstance(parsed, dict)
-                            and parsed.get("type") in _IGNORED_PI_EVENT_TYPES
-                        ):
-                            continue
-                    except json.JSONDecodeError:
-                        pass
-                    await queue.put(line)
-            finally:
-                await queue.put(None)
-
-        async def _read_stderr() -> None:
-            assert proc.stderr is not None
-            while True:
-                raw = await proc.stderr.readline()
-                if not raw:
-                    break
-                text = raw.decode("utf-8", errors="replace").rstrip()
-                if text:
-                    stderr_lines.append(text)
-
-        stdin_task = asyncio.create_task(_write_stdin())
-        stdout_task = asyncio.create_task(_read_stdout())
-        stderr_task = asyncio.create_task(_read_stderr())
+        proc: asyncio.subprocess.Process | None = None
+        stdin_task: asyncio.Task[None] | None = None
+        stdout_task: asyncio.Task[None] | None = None
+        stderr_task: asyncio.Task[None] | None = None
         timed_out = False
 
         try:
+            if active.cancelled:
+                yield (
+                    json.dumps(
+                        {
+                            "type": "runner.exit",
+                            "returncode": -15,
+                            "cancelled": True,
+                            "timed_out": False,
+                            "stderr_tail": "",
+                        },
+                        ensure_ascii=False,
+                    )
+                    + "\n"
+                )
+                return
+
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                cwd=str(workspace),
+                env=env,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                start_new_session=True,
+                limit=10 * 1024 * 1024,
+            )
+            active.process = proc
+            if active.cancelled:
+                _terminate_process_group(proc, force=False)
+
+            async def _write_stdin() -> None:
+                assert proc is not None
+                if proc.stdin is None:
+                    return
+                try:
+                    proc.stdin.write(effective_prompt.encode("utf-8"))
+                    await proc.stdin.drain()
+                    proc.stdin.close()
+                    with contextlib.suppress(Exception):
+                        await proc.stdin.wait_closed()
+                except Exception:
+                    pass
+
+            async def _read_stdout() -> None:
+                assert proc is not None
+                assert proc.stdout is not None
+                try:
+                    while True:
+                        raw = await proc.stdout.readline()
+                        if not raw:
+                            break
+                        line = raw.decode("utf-8", errors="replace").strip()
+                        if not line:
+                            continue
+                        try:
+                            parsed = json.loads(line)
+                            if (
+                                isinstance(parsed, dict)
+                                and parsed.get("type") in _IGNORED_PI_EVENT_TYPES
+                            ):
+                                continue
+                        except json.JSONDecodeError:
+                            pass
+                        await queue.put(line)
+                finally:
+                    await queue.put(None)
+
+            async def _read_stderr() -> None:
+                assert proc is not None
+                assert proc.stderr is not None
+                while True:
+                    raw = await proc.stderr.readline()
+                    if not raw:
+                        break
+                    text = raw.decode("utf-8", errors="replace").rstrip()
+                    if text:
+                        stderr_lines.append(text)
+
+            stdin_task = asyncio.create_task(_write_stdin())
+            stdout_task = asyncio.create_task(_read_stdout())
+            stderr_task = asyncio.create_task(_read_stderr())
+
             yield (
                 json.dumps(
                     {
@@ -599,31 +729,40 @@ async def start_run(req: RunRequest) -> StreamingResponse:
                 + "\n"
             )
         finally:
-            if proc.returncode is None:
-                _terminate_process_group(proc, force=False)
-                try:
-                    await asyncio.wait_for(proc.wait(), timeout=5.0)
-                except TimeoutError:
-                    _terminate_process_group(proc, force=True)
-                    with contextlib.suppress(Exception):
-                        await proc.wait()
-            for task in (stdin_task, stdout_task, stderr_task):
-                if not task.done():
-                    task.cancel()
-            _active_runs.pop(req.ticket_id, None)
-            with contextlib.suppress(OSError):
-                runtime_file.unlink(missing_ok=True)
+            try:
+                if proc is not None and proc.returncode is None:
+                    _terminate_process_group(proc, force=False)
+                    try:
+                        await asyncio.shield(asyncio.wait_for(proc.wait(), timeout=5.0))
+                    except (TimeoutError, asyncio.CancelledError):
+                        _terminate_process_group(proc, force=True)
+                        with contextlib.suppress(BaseException):
+                            await asyncio.shield(
+                                asyncio.wait_for(proc.wait(), timeout=2.0)
+                            )
+            finally:
+                for task in (stdin_task, stdout_task, stderr_task):
+                    if task is not None and not task.done():
+                        task.cancel()
+                _cleanup_sync()
 
-    return StreamingResponse(_stream(), media_type="application/x-ndjson")
+    return _RunStreamingResponse(
+        _stream(),
+        media_type="application/x-ndjson",
+        on_cleanup=_cleanup_sync,
+    )
 
 
 @app.post("/runs/{ticket_id}/cancel", dependencies=[Depends(_require_auth)])
-async def cancel_run(ticket_id: int) -> dict[str, Any]:
+async def cancel_run(ticket_id: int, run_id: str | None = None) -> dict[str, Any]:
     active = _active_runs.get(ticket_id)
     if active is None:
         return {"ok": True, "found": False}
+    if run_id is not None and active.run_id is not None and active.run_id != run_id:
+        return {"ok": True, "found": False}
     active.cancelled = True
-    _terminate_process_group(active.process, force=False)
+    if active.process is not None:
+        _terminate_process_group(active.process, force=False)
     return {"ok": True, "found": True}
 
 

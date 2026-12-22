@@ -18,7 +18,6 @@ from . import pi_runner as pi_runner
 from . import pool as pool
 from . import rules as rules
 from . import stage as stage
-from . import worker as worker
 from .config import runtime_config as runtime_config
 from .dispatcher import dispatcher as dispatcher
 

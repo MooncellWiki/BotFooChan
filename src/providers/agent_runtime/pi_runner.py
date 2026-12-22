@@ -1,9 +1,10 @@
 """容器化 Wiki Worker 执行后端（驱动 Sidecar 容器内的 Pi Coding Agent）。
 
 将全部只读查询、解包脚本与局部 Patch 能力放入隔离容器工作区：
-- 工作区内预装 ``fgo-wikibot``（MooncellWiki/fgo-wikibot）、可选只读挂载的
-  ``seraph``（MooncellWiki/seraph）以及受控内网网关 CLI（``wiki-mw`` /
-  ``wiki-draft`` / ``wiki-report`` / ``wiki-torappu`` / ``wiki-web``）；
+- 工作区内预装 ``fgo-wikibot``（MooncellWiki/fgo-wikibot）、``torappu``
+  （MooncellWiki/torappu）、可选只读挂载的 ``seraph``（MooncellWiki/seraph）
+  以及受控内网网关 CLI（``wiki-mw`` / ``wiki-draft`` / ``wiki-report`` /
+  ``wiki-web``）；
 - 走标准 OpenAI Responses / OpenAI Chat / Anthropic Messages API，支持
   BotFooChan 注册表中的任意服务商与自定义模型；
 - 凭据隔离：MediaWiki BotPassword 永远留在 BotFooChan 侧；
@@ -15,7 +16,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
+import contextlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 import json
@@ -37,8 +40,8 @@ from .config import (
     resolved_pi_runner_url,
     runtime_config,
 )
+from .gateway import WorkerOutcome
 from .models import AgentTicket
-from .worker import WorkerOutcome
 
 StepCallback = Callable[[list[dict[str, Any]], int], Awaitable[None]]
 
@@ -213,13 +216,14 @@ async def run_pi_ticket(
     initial_step_cursor: int,
     on_session_started: Callable[[str], Awaitable[None]],
     on_step: StepCallback,
+    run_id: str | None = None,
+    interrupt_event: asyncio.Event | None = None,
+    on_gateway_issued: Callable[[str | None], None] | None = None,
 ) -> PiRunResult:
     """将单张票据发往 Pi Sidecar 容器执行并实时消费 NDJSON 事件流。"""
     runner_url = resolved_pi_runner_url()
     if not runner_url:
-        raise RuntimeError(
-            "已启用 Pi 容器 Worker 后端，但未配置 PI_RUNNER_URL（如 http://pi:8099）"
-        )
+        raise RuntimeError("未配置 Pi Sidecar 地址 PI_RUNNER_URL（如 http://pi:8099）")
     if not endpoint.api_key:
         raise RuntimeError(f"模型 {endpoint.name} 对应的服务商未配置 API Key")
 
@@ -232,6 +236,8 @@ async def run_pi_ticket(
     gateway_session = gateway.issue_ticket_session(
         ticket.id, default_site=ticket.site, outcome=outcome
     )
+    if on_gateway_issued is not None:
+        on_gateway_issued(gateway_session.token)
     started_monotonic = time.perf_counter()
     result = PiRunResult(
         session_id=ticket.pi_session_id,
@@ -242,9 +248,13 @@ async def run_pi_ticket(
     try:
         attempts: list[tuple[str | None, str]] = [(ticket.pi_session_id, prompt)]
         for attempt_idx in range(2):
+            if interrupt_event is not None and interrupt_event.is_set():
+                result.cancelled = True
+                break
             session_id, current_prompt = attempts[attempt_idx]
             payload = {
                 "ticket_id": ticket.id,
+                "run_id": run_id,
                 "session_id": session_id,
                 "prompt": current_prompt,
                 "fresh_prompt": fresh_fallback_prompt,
@@ -267,98 +277,134 @@ async def run_pi_ticket(
             attempt_turns = 0
             resumed = False
 
-            async with (
-                httpx.AsyncClient(
-                    timeout=httpx.Timeout(
-                        connect=15.0,
-                        read=None,
-                        write=30.0,
-                        pool=15.0,
-                    ),
-                    trust_env=False,
-                ) as client,
-                client.stream(
-                    "POST",
-                    f"{runner_url}/runs",
-                    headers=_runner_headers(),
-                    json=payload,
-                ) as resp,
-            ):
-                if resp.status_code >= 400:
-                    body = (await resp.aread()).decode("utf-8", errors="replace")
-                    raise RuntimeError(
-                        f"Pi Sidecar 返回 HTTP {resp.status_code}: {body[:500]}"
-                    )
-
-                async for raw_line in resp.aiter_lines():
-                    line = raw_line.strip()
-                    if not line:
-                        continue
-                    try:
-                        event = json.loads(line)
-                    except json.JSONDecodeError:
-                        logger.debug(
-                            f"工单 #{ticket.id} 忽略非 JSON 输出：{line[:200]}"
+            async def _consume_attempt() -> None:
+                nonlocal turn_error, stderr_tail, attempt_turns, resumed
+                async with (
+                    httpx.AsyncClient(
+                        timeout=httpx.Timeout(
+                            connect=15.0,
+                            read=None,
+                            write=30.0,
+                            pool=15.0,
+                        ),
+                        trust_env=False,
+                    ) as client,
+                    client.stream(
+                        "POST",
+                        f"{runner_url}/runs",
+                        headers=_runner_headers(),
+                        json=payload,
+                    ) as resp,
+                ):
+                    if resp.status_code >= 400:
+                        body = (await resp.aread()).decode("utf-8", errors="replace")
+                        raise RuntimeError(
+                            f"Pi Sidecar 返回 HTTP {resp.status_code}: {body[:500]}"
                         )
-                        continue
-                    if not isinstance(event, dict):
-                        continue
 
-                    etype = event.get("type")
-                    if etype == "runner.started":
-                        resumed = bool(event.get("resumed", False))
-                        if session_id and not resumed:
-                            result.session_id = None
-                    elif etype == "session":
-                        sid = str(event.get("id", "")).strip()
-                        if sid and sid != result.session_id:
-                            result.session_id = sid
-                            await on_session_started(sid)
-                    elif etype in {
-                        "tool_execution_start",
-                        "tool_execution_end",
-                        "compaction_start",
-                    }:
-                        entries = _extract_pi_trace(event)
-                        if entries:
-                            result.step_cursor += len(entries)
-                            if etype == "tool_execution_start":
-                                result.tool_calls += len(entries)
-                            result.trace = (result.trace + entries)[-40:]
-                            await on_step(result.trace, result.step_cursor)
-                    elif etype == "turn_end":
-                        msg = event.get("message")
-                        if isinstance(msg, dict) and msg.get("role") == "assistant":
-                            attempt_turns += 1
-                            result.turns += 1
-                            usage = msg.get("usage")
-                            if isinstance(usage, dict):
-                                uncached = int(usage.get("input") or 0)
-                                cached = int(usage.get("cacheRead") or 0)
-                                result.input_tokens += uncached + cached
-                                result.cached_input_tokens += cached
-                                result.output_tokens += int(usage.get("output") or 0)
-                            text = _extract_pi_assistant_text(msg)
-                            if text:
-                                result.final_output = text
-                            stop_reason = str(msg.get("stopReason") or "")
-                            if stop_reason == "error":
-                                turn_error = str(
-                                    msg.get("errorMessage") or "模型请求失败"
-                                )
-                            elif stop_reason and stop_reason != "aborted":
-                                turn_error = None
-                    elif etype == "auto_retry_end" and not event.get("success"):
-                        turn_error = str(event.get("finalError") or "自动重试后仍失败")
-                    elif etype == "runner.timeout":
-                        result.timed_out = True
-                        turn_error = f"Pi 容器执行超时（>{event.get('timeout_sec')}s）"
-                    elif etype == "runner.exit":
-                        result.returncode = int(event.get("returncode") or 0)
-                        result.cancelled = bool(event.get("cancelled", False))
-                        if event.get("timed_out"):
+                    async for raw_line in resp.aiter_lines():
+                        line = raw_line.strip()
+                        if not line:
+                            continue
+                        try:
+                            event = json.loads(line)
+                        except json.JSONDecodeError:
+                            logger.debug(
+                                f"工单 #{ticket.id} 忽略非 JSON 输出：{line[:200]}"
+                            )
+                            continue
+                        if not isinstance(event, dict):
+                            continue
+
+                        etype = event.get("type")
+                        if etype == "runner.started":
+                            resumed = bool(event.get("resumed", False))
+                            if session_id and not resumed:
+                                result.session_id = None
+                        elif etype == "session":
+                            sid = str(event.get("id", "")).strip()
+                            if sid and sid != result.session_id:
+                                result.session_id = sid
+                                await on_session_started(sid)
+                        elif etype in {
+                            "tool_execution_start",
+                            "tool_execution_end",
+                            "compaction_start",
+                        }:
+                            entries = _extract_pi_trace(event)
+                            if entries:
+                                result.step_cursor += len(entries)
+                                if etype == "tool_execution_start":
+                                    result.tool_calls += len(entries)
+                                result.trace = (result.trace + entries)[-40:]
+                                await on_step(result.trace, result.step_cursor)
+                        elif etype == "turn_end":
+                            msg = event.get("message")
+                            if isinstance(msg, dict) and msg.get("role") == "assistant":
+                                attempt_turns += 1
+                                result.turns += 1
+                                usage = msg.get("usage")
+                                if isinstance(usage, dict):
+                                    uncached = int(usage.get("input") or 0)
+                                    cached = int(usage.get("cacheRead") or 0)
+                                    result.input_tokens += uncached + cached
+                                    result.cached_input_tokens += cached
+                                    result.output_tokens += int(
+                                        usage.get("output") or 0
+                                    )
+                                text = _extract_pi_assistant_text(msg)
+                                if text:
+                                    result.final_output = text
+                                stop_reason = str(msg.get("stopReason") or "")
+                                if stop_reason == "error":
+                                    turn_error = str(
+                                        msg.get("errorMessage") or "模型请求失败"
+                                    )
+                                elif stop_reason and stop_reason != "aborted":
+                                    turn_error = None
+                        elif etype == "auto_retry_end" and not event.get("success"):
+                            turn_error = str(
+                                event.get("finalError") or "自动重试后仍失败"
+                            )
+                        elif etype == "runner.timeout":
                             result.timed_out = True
-                        stderr_tail = str(event.get("stderr_tail") or "")
+                            turn_error = (
+                                f"Pi 容器执行超时（>{event.get('timeout_sec')}s）"
+                            )
+                        elif etype == "runner.exit":
+                            result.returncode = int(event.get("returncode") or 0)
+                            result.cancelled = bool(event.get("cancelled", False))
+                            if event.get("timed_out"):
+                                result.timed_out = True
+                            stderr_tail = str(event.get("stderr_tail") or "")
+
+            if interrupt_event is None:
+                await _consume_attempt()
+            else:
+                consume_task = asyncio.create_task(_consume_attempt())
+                watch_task = asyncio.create_task(interrupt_event.wait())
+                try:
+                    done, _ = await asyncio.wait(
+                        {consume_task, watch_task},
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    if watch_task in done and consume_task not in done:
+                        result.cancelled = True
+                        consume_task.cancel()
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await consume_task
+                        await cancel_pi_ticket(ticket.id, run_id=run_id)
+                    else:
+                        await consume_task
+                finally:
+                    if not watch_task.done():
+                        watch_task.cancel()
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await watch_task
+                    if not consume_task.done():
+                        consume_task.cancel()
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await consume_task
 
             # 若旧会话文件存在但损坏导致 Pi 启动即失败，退回全新会话重跑一次
             if (
@@ -389,6 +435,8 @@ async def run_pi_ticket(
 
         return result
     finally:
+        if on_gateway_issued is not None:
+            on_gateway_issued(None)
         gateway.revoke_ticket_session(gateway_session.token)
         await _record_pi_invocation(
             ticket=ticket,
@@ -398,18 +446,23 @@ async def run_pi_ticket(
         )
 
 
-async def cancel_pi_ticket(ticket_id: int) -> bool:
-    """通知 Pi Sidecar 终止指定工单的正在运行进程组。"""
+async def cancel_pi_ticket(ticket_id: int, *, run_id: str | None = None) -> bool:
+    """通知 Pi Sidecar 终止指定工单的正在运行进程组，返回是否命中活跃进程。"""
     runner_url = resolved_pi_runner_url()
     if not runner_url:
         return False
+    params = {"run_id": run_id} if run_id else None
     try:
         async with httpx.AsyncClient(timeout=10.0, trust_env=False) as client:
             resp = await client.post(
                 f"{runner_url}/runs/{ticket_id}/cancel",
                 headers=_runner_headers(),
+                params=params,
             )
-        return resp.is_success
+        if not resp.is_success:
+            return False
+        data = resp.json()
+        return bool(isinstance(data, dict) and data.get("found"))
     except Exception as e:
         logger.opt(exception=e).warning(f"通知 Pi Sidecar 取消工单 #{ticket_id} 失败")
         return False

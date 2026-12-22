@@ -1,0 +1,4 @@
+# Pi Sidecar 容器使用 Python 3.13（见 docker/pi/Dockerfile），
+# 必须按 py313 校验与排版，避免生成 Python 3.14 专属语法（如 PEP 758 无括号 except）。
+extend = "../../pyproject.toml"
+target-version = "py313"

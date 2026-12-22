@@ -77,7 +77,15 @@ class WorkerPool:
                 from_person=from_person,
             ),
         )
-        return await fut
+        try:
+            return await fut
+        except BaseException:
+            # 若 _drain() 在取消前已把槽位分配给 fut，则立刻归还避免槽位永久泄漏
+            if fut.done() and not fut.cancelled() and fut.exception() is None:
+                self.release(used_reserved=fut.result())
+            else:
+                fut.cancel()
+            raise
 
     def release(self, *, used_reserved: bool) -> None:
         if used_reserved:

@@ -291,7 +291,12 @@ async def tell_wiki_ticket(
     bundle = await board.get_ticket_bundle(ticket_id)
     if bundle is None:
         raise not_found(f"工单 #{ticket_id} ")
-    await dispatcher.tell(ticket_id, body.message, actor=actor(admin))
+    try:
+        await dispatcher.tell(ticket_id, body.message, actor=actor(admin))
+    except LookupError as e:
+        raise not_found(str(e)) from e
+    except RuntimeError as e:
+        raise conflict(str(e)) from e
     await audit(
         actor(admin),
         "wiki",

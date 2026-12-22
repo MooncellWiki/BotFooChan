@@ -1,12 +1,14 @@
 """票据板（TicketBoard）与工作区持久化服务。"""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from nonebot import logger
 from nonebot_plugin_orm import get_session
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, func, select, update
+from sqlalchemy.engine import CursorResult
 
 from src.providers.mediawiki import (
     MediaWikiError,
@@ -24,6 +26,19 @@ from .models import (
     WikiWorkspace,
 )
 from .stage import TicketStage, derive_stage
+
+
+class TicketClosedError(ValueError):
+    """票据已结束或当前网关会话已失效，拒绝继续写入草稿或报告。"""
+
+
+def _ensure_active(
+    assert_active: Callable[[], bool] | None,
+    ticket_id: int,
+    action: str,
+) -> None:
+    if assert_active is not None and not assert_active():
+        raise TicketClosedError(f"票据 #{ticket_id} 会话已失效，拒绝{action}")
 
 
 @dataclass
@@ -289,11 +304,30 @@ async def add_report(
     question: str | None = None,
     outcome: str | None = None,
     mark_undelivered: bool = False,
+    require_open: bool = False,
+    assert_active: Callable[[], bool] | None = None,
 ) -> AgentTicketReport:
+    _ensure_active(assert_active, ticket_id, "写入报告")
     async with get_session() as session:
-        ticket = await session.get(AgentTicket, ticket_id)
-        if ticket is None:
+        values: dict[str, Any] = {"revision": AgentTicket.revision + 1}
+        if outcome is not None:
+            values["outcome"] = outcome
+        if mark_undelivered:
+            values["delivered"] = False
+        stmt = update(AgentTicket).where(AgentTicket.id == ticket_id)
+        if require_open:
+            stmt = stmt.where(AgentTicket.status != "ended")
+        result = cast("CursorResult[Any]", await session.execute(stmt.values(**values)))
+        if not result.rowcount:
+            await session.rollback()
+            if require_open:
+                ticket = await session.get(AgentTicket, ticket_id)
+                if ticket is not None:
+                    raise TicketClosedError(f"票据 #{ticket_id} 已结束，拒绝写入报告")
             raise LookupError(f"票据 #{ticket_id} 不存在")
+        if assert_active is not None and not assert_active():
+            await session.rollback()
+            raise TicketClosedError(f"票据 #{ticket_id} 会话已失效，拒绝写入报告")
         report = AgentTicketReport(
             ticket_id=ticket_id,
             kind=kind,
@@ -302,11 +336,6 @@ async def add_report(
             question=question.strip() if question else None,
         )
         session.add(report)
-        if outcome is not None:
-            ticket.outcome = outcome
-        if mark_undelivered:
-            ticket.delivered = False
-        ticket.revision += 1
         await session.commit()
         await session.refresh(report)
         return report
@@ -324,8 +353,11 @@ async def create_draft(
     expect_added: int | None = None,
     expect_removed: int | None = None,
     max_removed: int | None = None,
+    require_open: bool = False,
+    assert_active: Callable[[], bool] | None = None,
 ) -> AgentTicketDraft:
     """为票据生成带基线版本号、Unified Diff 与 action=parse 校验的草稿。"""
+    _ensure_active(assert_active, ticket_id, "提交草稿")
     site_key = resolve_site_key(site)
     client = get_client(site_key)
     page = await client.get_page(page_title)
@@ -352,7 +384,9 @@ async def create_draft(
             f"删除行数超过上限（max_removed={max_removed}）："
             f"实际 +{added}/-{removed}，已拒绝建稿。"
         )
+    _ensure_active(assert_active, ticket_id, "提交草稿")
     parse = await client.parse_wikitext(page.title, proposed_text)
+    _ensure_active(assert_active, ticket_id, "提交草稿")
 
     sandbox_title: str | None = None
     sandbox_url: str | None = None
@@ -361,6 +395,8 @@ async def create_draft(
         ticket = await session.get(AgentTicket, ticket_id)
         if ticket is None:
             raise LookupError(f"票据 #{ticket_id} 不存在")
+        if require_open and ticket.status == "ended":
+            raise TicketClosedError(f"票据 #{ticket_id} 已结束，拒绝提交草稿")
         workspace = await session.get(WikiWorkspace, ticket.scope_id)
         allow_sandbox = workspace.allow_sandbox if workspace is not None else True
         want_sandbox = (
@@ -369,6 +405,7 @@ async def create_draft(
             else save_to_sandbox
         )
 
+    _ensure_active(assert_active, ticket_id, "提交草稿")
     site_cfg = get_site_config(site_key)
     if (
         want_sandbox
@@ -387,10 +424,31 @@ async def create_draft(
         except MediaWikiError as e:
             logger.warning(f"票据 #{ticket_id} 写入沙盒失败（已跳过）：{e}")
 
+    _ensure_active(assert_active, ticket_id, "提交草稿")
     async with get_session() as session:
-        ticket = await session.get(AgentTicket, ticket_id)
-        if ticket is None:
+        stmt = (
+            update(AgentTicket)
+            .where(AgentTicket.id == ticket_id)
+            .values(
+                site=func.coalesce(func.nullif(AgentTicket.site, ""), site_key),
+                outcome="waiting_approval",
+                delivered=False,
+                revision=AgentTicket.revision + 1,
+            )
+        )
+        if require_open:
+            stmt = stmt.where(AgentTicket.status != "ended")
+        result = cast("CursorResult[Any]", await session.execute(stmt))
+        if not result.rowcount:
+            await session.rollback()
+            if require_open:
+                ticket = await session.get(AgentTicket, ticket_id)
+                if ticket is not None:
+                    raise TicketClosedError(f"票据 #{ticket_id} 已结束，拒绝提交草稿")
             raise LookupError(f"票据 #{ticket_id} 不存在")
+        if assert_active is not None and not assert_active():
+            await session.rollback()
+            raise TicketClosedError(f"票据 #{ticket_id} 会话已失效，拒绝提交草稿")
         # 同票据同页面的旧待审草稿自动标 superseded，避免并列多份过时草稿
         old_drafts = (
             await session.scalars(
@@ -444,10 +502,9 @@ async def create_draft(
                 ),
             )
         )
-        ticket.site = ticket.site or site_key
-        ticket.outcome = "waiting_approval"
-        ticket.delivered = False
-        ticket.revision += 1
+        if assert_active is not None and not assert_active():
+            await session.rollback()
+            raise TicketClosedError(f"票据 #{ticket_id} 会话已失效，拒绝提交草稿")
         await session.commit()
         await session.refresh(draft)
         return draft
@@ -459,41 +516,78 @@ async def withdraw_draft(
     *,
     reason: str = "",
     actor: str = "worker",
+    require_open: bool = False,
+    assert_active: Callable[[], bool] | None = None,
 ) -> AgentTicketDraft:
     """由 Worker 主动撤回本票据上尚未提交的错误草稿（避免脏草稿留在待审区）。"""
+    _ensure_active(assert_active, ticket_id, "撤回草稿")
     async with get_session() as session:
+        if require_open:
+            result = cast(
+                "CursorResult[Any]",
+                await session.execute(
+                    update(AgentTicket)
+                    .where(
+                        AgentTicket.id == ticket_id,
+                        AgentTicket.status != "ended",
+                    )
+                    .values(revision=AgentTicket.revision + 1)
+                ),
+            )
+            if not result.rowcount:
+                await session.rollback()
+                ticket = await session.get(AgentTicket, ticket_id)
+                if ticket is not None:
+                    raise TicketClosedError(f"票据 #{ticket_id} 已结束，拒绝撤回草稿")
+                raise LookupError(f"票据 #{ticket_id} 不存在")
+
         draft = await session.get(AgentTicketDraft, draft_id)
         if draft is None or draft.ticket_id != ticket_id:
+            await session.rollback()
             raise LookupError(f"票据 #{ticket_id} 下不存在草稿 #{draft_id}")
-        if draft.status not in {"pending", "conflict"}:
-            raise ValueError(f"草稿 #{draft_id} 当前状态为 {draft.status}，无法撤回")
+        current_status = draft.status
+        if current_status not in {"pending", "conflict"}:
+            await session.rollback()
+            raise ValueError(f"草稿 #{draft_id} 当前状态为 {current_status}，无法撤回")
         draft.status = "withdrawn"
 
-        ticket = await session.get(AgentTicket, ticket_id)
-        if ticket is not None:
-            session.add(
-                AgentTicketReport(
-                    ticket_id=ticket_id,
-                    kind="note",
-                    actor=actor,
-                    summary=(
-                        f"已撤回草稿 #{draft.id}（[{draft.site}] {draft.page_title}）"
-                        + (f"：{reason}" if reason.strip() else "")
-                    ),
+        session.add(
+            AgentTicketReport(
+                ticket_id=ticket_id,
+                kind="note",
+                actor=actor,
+                summary=(
+                    f"已撤回草稿 #{draft.id}（[{draft.site}] {draft.page_title}）"
+                    + (f"：{reason}" if reason.strip() else "")
+                ),
+            )
+        )
+        remaining = (
+            await session.scalars(
+                select(AgentTicketDraft).where(
+                    AgentTicketDraft.ticket_id == ticket_id,
+                    AgentTicketDraft.id != draft.id,
+                    AgentTicketDraft.status.in_(["pending", "conflict"]),
                 )
             )
-            remaining = (
-                await session.scalars(
-                    select(AgentTicketDraft).where(
-                        AgentTicketDraft.ticket_id == ticket_id,
-                        AgentTicketDraft.id != draft.id,
-                        AgentTicketDraft.status.in_(["pending", "conflict"]),
-                    )
-                )
-            ).all()
-            if not remaining and ticket.outcome == "waiting_approval":
-                ticket.outcome = None
-            ticket.revision += 1
+        ).all()
+        if not remaining:
+            outcome_stmt = update(AgentTicket).where(
+                AgentTicket.id == ticket_id,
+                AgentTicket.outcome == "waiting_approval",
+            )
+            if require_open:
+                outcome_stmt = outcome_stmt.where(AgentTicket.status != "ended")
+            await session.execute(outcome_stmt.values(outcome=None))
+        if not require_open:
+            await session.execute(
+                update(AgentTicket)
+                .where(AgentTicket.id == ticket_id)
+                .values(revision=AgentTicket.revision + 1)
+            )
+        if assert_active is not None and not assert_active():
+            await session.rollback()
+            raise TicketClosedError(f"票据 #{ticket_id} 会话已失效，拒绝撤回草稿")
         await session.commit()
         await session.refresh(draft)
         return draft
