@@ -1,4 +1,4 @@
-"""Wiki Worker Sidecar HTTP Runner（基于 ``@mariozechner/pi-coding-agent``）。
+"""Wiki Worker Sidecar HTTP Runner（基于 ``@earendil-works/pi-coding-agent``）。
 
 为 BotFooChan 的 SuperAgent 提供容器内隔离的 Pi Coding Agent 执行服务：
 - 仅在 Docker 内网暴露 8099 端口，业务接口支持 Bearer Token 校验；
@@ -50,6 +50,145 @@ _PI_API_MAP: dict[str, str] = {
     "anthropic": "anthropic-messages",
 }
 
+_PI_AI_MODELS_JS = Path(
+    "/opt/pi-cli/node_modules/@earendil-works/pi-ai/dist/models.generated.js"
+)
+
+# Claude 4.6+ / 5+ 在 Anthropic Messages API 下需要 adaptive thinking
+# （thinking.type="adaptive" + output_config.effort），旧式 budget 会被上游 400 拒绝；
+# 优先从 Pi 内置目录读取各模型精确能力声明，未命中目录的新版 Claude 再回退正则。
+_ANTHROPIC_ADAPTIVE_THINKING_RE = re.compile(
+    r"(?:^|/)claude-(?:opus|sonnet|haiku|fable|mythos)-"
+    r"(?:4[.-](?:[6-9]|\d{2,})|(?:[5-9]|\d{2,})(?:[.-]\d+)?)(?:$|[.-])"
+)
+
+_FIRST_PARTY_PROVIDERS = frozenset(
+    {
+        "anthropic",
+        "openai",
+        "google",
+        "xai",
+        "deepseek",
+        "mistral",
+        "groq",
+        "moonshot",
+        "kimi",
+    }
+)
+
+
+def _uses_anthropic_adaptive_thinking(model_id: str) -> bool:
+    return bool(_ANTHROPIC_ADAPTIVE_THINKING_RE.search(model_id.strip().lower()))
+
+
+def _load_pi_model_catalog(
+    models_js: Path | None = None,
+) -> dict[str, dict[str, Any]]:
+    """从已安装的 @earendil-works/pi-ai 内置目录提取模型推理与 thinking 能力。"""
+    path = models_js or _PI_AI_MODELS_JS
+    if not path.is_file():
+        return {}
+    script = (
+        "import { pathToFileURL } from 'node:url';"
+        "const mod = await import(pathToFileURL(process.argv[1]).href);"
+        "const firstParty = new Set(JSON.parse(process.argv[2]));"
+        "const out = {};"
+        "const score = (prov, id) => (firstParty.has(prov) ? 2 : 0)"
+        " + (id.includes('/') ? 0 : 1);"
+        "for (const [prov, models] of Object.entries(mod.MODELS || {})) {"
+        "  for (const m of Object.values(models || {})) {"
+        "    if (!m || !m.id || !m.api) continue;"
+        "    const raw = m.id.toLowerCase();"
+        "    const base = raw.split('/').pop();"
+        "    const rec = {"
+        "      prov,"
+        "      firstParty: firstParty.has(prov),"
+        "      reasoning: Boolean(m.reasoning),"
+        "      forceAdaptiveThinking: Boolean(m.compat?.forceAdaptiveThinking),"
+        "      thinkingLevelMap: m.thinkingLevelMap || null,"
+        "      _s: score(prov, m.id),"
+        "    };"
+        "    for (const k of [`${m.api}::${base}`, `*::${base}`]) {"
+        "      if (!out[k] || rec._s > out[k]._s) out[k] = rec;"
+        "    }"
+        "    if (firstParty.has(prov)) {"
+        "      const fk = `fp::${base}`;"
+        "      if (!out[fk] || rec._s > out[fk]._s) out[fk] = rec;"
+        "    }"
+        "  }"
+        "}"
+        "for (const v of Object.values(out)) delete v._s;"
+        "process.stdout.write(JSON.stringify(out));"
+    )
+    try:
+        raw = subprocess.check_output(
+            [
+                "node",
+                "--input-type=module",
+                "-e",
+                script,
+                str(path),
+                json.dumps(sorted(_FIRST_PARTY_PROVIDERS)),
+            ],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=10,
+        )
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+_PI_MODEL_CATALOG: dict[str, dict[str, Any]] = _load_pi_model_catalog()
+
+
+def _model_id_candidates(model_id: str) -> list[str]:
+    norm = model_id.strip().lower()
+    base = norm.rsplit("/", 1)[-1]
+    candidates = [base]
+    # 双向兼容 Claude 版本号的点号与短横线写法（如 4.7 <-> 4-7、5.2 <-> 5-2）
+    dashed = re.sub(r"(claude-[a-z]+-\d+)\.(\d+)", r"\1-\2", base)
+    if dashed not in candidates:
+        candidates.append(dashed)
+    dotted = re.sub(r"(claude-[a-z]+-\d+)-(\d+)", r"\1.\2", base)
+    if dotted not in candidates:
+        candidates.append(dotted)
+    return candidates
+
+
+def _lookup_pi_model_meta(
+    model_id: str, pi_api: str, base_url: str = ""
+) -> dict[str, Any] | None:
+    candidates = _model_id_candidates(model_id)
+    api_entry: dict[str, Any] | None = None
+    fp_entry: dict[str, Any] | None = None
+    any_entry: dict[str, Any] | None = None
+    for cand in candidates:
+        if api_entry is None:
+            api_entry = _PI_MODEL_CATALOG.get(f"{pi_api}::{cand}")
+        if fp_entry is None:
+            fp_entry = _PI_MODEL_CATALOG.get(f"fp::{cand}")
+        if any_entry is None:
+            any_entry = _PI_MODEL_CATALOG.get(f"*::{cand}")
+
+    if api_entry is None:
+        return fp_entry or any_entry
+    if api_entry.get("firstParty") or fp_entry is None:
+        return api_entry
+
+    # 第三方中转在同协议下可能带有自身限制（如 MiniMax 为 DeepSeek-Flash 禁用 off）；
+    # base_url 明确命中该第三方时沿用其规则，否则优先第一方映射并保留 adaptive 标记
+    api_prov = str(api_entry.get("prov") or "").lower().split("-", 1)[0]
+    if api_prov and api_prov in base_url.lower():
+        return api_entry
+
+    merged = dict(fp_entry)
+    if pi_api == "anthropic-messages" and api_entry.get("forceAdaptiveThinking"):
+        merged["forceAdaptiveThinking"] = True
+    return merged
+
+
 _SENSITIVE_INHERITED_VARS = frozenset(
     {
         "PI_RUNNER_TOKEN",
@@ -78,7 +217,7 @@ def _read_rev(path: Path) -> str:
 
 def _detect_pi_version() -> str:
     pkg_json = Path(
-        "/opt/pi-cli/node_modules/@mariozechner/pi-coding-agent/package.json"
+        "/opt/pi-cli/node_modules/@earendil-works/pi-coding-agent/package.json"
     )
     if pkg_json.is_file():
         try:
@@ -276,7 +415,13 @@ def _prepare_workspace(
     pi_sessions_dir.mkdir(parents=True, exist_ok=True)
 
     pi_api = _PI_API_MAP.get(req.api_type, "openai-responses")
-    enable_reasoning = bool(req.thinking) or pi_api == "openai-responses"
+    catalog_meta = _lookup_pi_model_meta(req.model, pi_api, req.base_url)
+    if catalog_meta is not None:
+        enable_reasoning = bool(catalog_meta.get("reasoning", False))
+    else:
+        # 未知自定义模型仅在显式开启非 off 推理强度时打开 reasoning，
+        # 避免对不支持推理的模型发送 reasoning.effort="none" 或 thinking.type="disabled"
+        enable_reasoning = bool(req.thinking and req.thinking != "off")
     model_entry: dict[str, Any] = {
         "id": req.model,
         "name": req.model,
@@ -285,12 +430,24 @@ def _prepare_workspace(
         "contextWindow": 272000,
         "maxTokens": 32768,
     }
+    if pi_api == "anthropic-messages":
+        force_adaptive = (
+            bool(catalog_meta.get("forceAdaptiveThinking", False))
+            if catalog_meta is not None
+            else _uses_anthropic_adaptive_thinking(req.model)
+        )
+        if force_adaptive:
+            model_entry["compat"] = {"forceAdaptiveThinking": True}
+    if catalog_meta is not None and isinstance(
+        catalog_meta.get("thinkingLevelMap"), dict
+    ):
+        model_entry["thinkingLevelMap"] = catalog_meta["thinkingLevelMap"]
     models_cfg = {
         "providers": {
             "botfoochan": {
                 "baseUrl": req.base_url.rstrip("/"),
                 "api": pi_api,
-                "apiKey": "BOTFOOCHAN_LLM_API_KEY",
+                "apiKey": "$BOTFOOCHAN_LLM_API_KEY",
                 "models": [model_entry],
             }
         }
@@ -302,7 +459,6 @@ def _prepare_workspace(
 
     settings_cfg: dict[str, Any] = {
         "quietStartup": True,
-        "enableInstallTelemetry": False,
         "compaction": {
             "enabled": True,
             "reserveTokens": 16384,
@@ -514,6 +670,7 @@ async def start_run(req: RunRequest) -> StreamingResponse:
             "-p",
             "--offline",
             "--no-extensions",
+            "--no-mcp",
             "--no-skills",
             "--no-prompt-templates",
             "--no-themes",

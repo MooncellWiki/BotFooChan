@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 本地构建 Wiki Worker Sidecar 公开镜像（基于 Pi，不含私有仓库源码，无需 GitHub Token）。
 # 可选通过环境变量覆盖版本/分支/提交 SHA：
-#   PI_VERSION=0.73.1 FGO_WIKIBOT_REF=master TORAPPU_REF=main ./docker/pi/build.sh
+#   PI_VERSION=1.12.0 FGO_WIKIBOT_REF=master TORAPPU_REF=main ./docker/pi/build.sh
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -29,7 +29,7 @@ resolve_sha() {
   printf '%s' "$sha"
 }
 
-PI_VERSION="${PI_VERSION:-latest}"
+PI_VERSION="${PI_VERSION:-}"
 FGO_WIKIBOT_REF=$(resolve_sha https://github.com/MooncellWiki/fgo-wikibot.git "${FGO_WIKIBOT_REF:-}")
 TORAPPU_REF=$(resolve_sha https://github.com/MooncellWiki/torappu.git "${TORAPPU_REF:-}")
 IMAGE="${IMAGE:-starheart/botfoochan-pi}"

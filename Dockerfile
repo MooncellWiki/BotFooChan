@@ -4,9 +4,7 @@ FROM python:3.14-bookworm AS requirements-stage
 
 WORKDIR /tmp
 
-RUN curl -LsSf https://astral.sh/uv/install.sh | sh
-
-ENV PATH="${PATH}:/root/.local/bin"
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /usr/local/bin/uv
 
 COPY ./pyproject.toml ./uv.lock* /tmp/
 
@@ -74,7 +72,8 @@ RUN --mount=type=bind,from=build-stage,source=/wheel,target=/wheel \
 
 COPY --from=metadata-stage /tmp/VERSION /app/VERSION
 
-COPY . /app/
+COPY ./bot.py ./prestart.sh ./.env ./pyproject.toml /app/
+COPY ./src /app/src
 
 COPY --from=web-stage /web/.output/public /app/web/.output/public
 

@@ -1,13 +1,38 @@
+# 保留根级 .env 模板（已入库）与 .git/（供 metadata-stage 只读 bind mount 生成 VERSION）；
+# 最终运行镜像通过 Dockerfile 显式 COPY 所需源码文件，不复制 .git/ 或杂项。
+# data/ 仅排除仓库根目录的运行时数据，避免误伤 web/app/pages/data/。
 .devcontainer/
 .github/
+**/.history/
+**/.idea/
 .vscode/
 .dockerignore
 .editorconfig
 .gitignore
+.markdownlint.yaml
 .pre-commit-config.yaml
 .prettier*
+**/.env
+!.env
+**/.env.*
+data/
+**/.venv/
+**/venv/
+**/env/
+**/__pycache__/
+**/*.py[cod]
+**/.ruff_cache/
+**/.mypy_cache/
+**/.pytest_cache/
+**/.DS_Store
+**/*.log
+**/*.sqlite*
+**/*.db*
 docker-compose.yml
 Dockerfile
+docker/pi/
+docker/playwright/
+scripts/
 web/node_modules/
 web/.nuxt/
 web/.output/

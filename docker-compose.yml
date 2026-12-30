@@ -24,7 +24,7 @@ services:
     restart: always
 
   pi:
-    # 由 .github/workflows/pi.yml 构建，内置 @mariozechner/pi-coding-agent、fgo-wikibot、torappu 与受控网关 CLI
+    # 由 .github/workflows/pi.yml 构建，内置 @earendil-works/pi-coding-agent、fgo-wikibot、torappu 与受控网关 CLI
     # 本地构建: ./docker/pi/build.sh
     image: starheart/botfoochan-pi:latest
     # 仅在 compose 内网暴露，不要 publish 到宿主机

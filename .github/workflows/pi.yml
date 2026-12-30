@@ -16,9 +16,9 @@ on:
   workflow_dispatch:
     inputs:
       pi_version:
-        description: "@mariozechner/pi-coding-agent npm 版本（默认 latest）"
+        description: "@earendil-works/pi-coding-agent npm 版本（留空使用 docker/pi/package-lock.json 锁定版本）"
         required: false
-        default: "latest"
+        default: ""
       fgo_wikibot_ref:
         description: "MooncellWiki/fgo-wikibot 分支或标签（留空用默认分支）"
         required: false
@@ -32,12 +32,16 @@ concurrency:
   group: pi-sidecar-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   IMAGE: starheart/botfoochan-pi
 
 jobs:
   resolve:
     runs-on: ubuntu-latest
+    permissions: {}
     outputs:
       fgo_wikibot_sha: ${{ steps.refs.outputs.fgo_wikibot_sha }}
       torappu_sha: ${{ steps.refs.outputs.torappu_sha }}
@@ -81,7 +85,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
-      packages: write
     strategy:
       fail-fast: true
       matrix:
@@ -95,26 +98,26 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Docker
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Login to DockerHub
-        uses: docker/login-action@v4.8.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: ${{ github.event_name != 'pull_request' }}
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_PASSWORD }}
 
       - name: Build and Publish
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         id: build
         with:
           context: ./docker/pi
           platforms: ${{ matrix.platform }}
           build-args: |
-            PI_VERSION=${{ inputs.pi_version || 'latest' }}
+            PI_VERSION=${{ inputs.pi_version || '' }}
             FGO_WIKIBOT_REF=${{ needs.resolve.outputs.fgo_wikibot_sha }}
             TORAPPU_REF=${{ needs.resolve.outputs.torappu_sha }}
           cache-from: type=gha,scope=pi-sidecar-${{ matrix.platform }}
@@ -128,7 +131,7 @@ jobs:
           touch "/tmp/digests/${digest#sha256:}"
 
       - name: Upload digest
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ matrix.platform-artifact }}-pi-digests
           path: /tmp/digests/*
@@ -150,7 +153,7 @@ jobs:
 
     steps:
       - name: Download digests
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: /tmp/artifacts
           pattern: "*-pi-digests"
@@ -161,16 +164,16 @@ jobs:
           cp /tmp/artifacts/*-pi-digests/* /tmp/digests
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Login to DockerHub
-        uses: docker/login-action@v4.8.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_PASSWORD }}
 
       - name: Login to Github Container Registry
-        uses: docker/login-action@v4.8.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
