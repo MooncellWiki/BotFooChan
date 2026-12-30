@@ -43,6 +43,7 @@ from src.providers.platform.mentions import (
     is_same_bot_author,
     mentions_bot,
 )
+from src.providers.platform.qq_forward import is_qq_forward_header
 
 from .config import chat_config, wake_words
 
@@ -170,7 +171,11 @@ def match_wake_word(msg: UniMessage) -> str | None:
         return None
 
     text = "".join(seg.text for seg in msg if isinstance(seg, Text)).strip()
-    if not text or text.startswith(_FORWARDED_OR_CARD_PREFIXES):
+    if (
+        not text
+        or text.startswith(_FORWARDED_OR_CARD_PREFIXES)
+        or is_qq_forward_header(text)
+    ):
         return None
 
     # 去掉链接，避免 URL 里带 bot 名字（如 GitHub 仓库链接）误触发

@@ -1,4 +1,5 @@
-from dataclasses import dataclass
+import asyncio
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 import re
@@ -12,6 +13,9 @@ from nonebot_plugin_alconna import Alconna, Args, Match, on_alconna
 from nonebot_plugin_alconna.builtins.extensions.reply import ReplyRecordExtension
 from nonebot_plugin_alconna.builtins.uniseg.market_face import MarketFace
 from nonebot_plugin_alconna.uniseg import (
+    At,
+    AtAll,
+    Emoji,
     Image,
     MsgId,
     Reference,
@@ -34,6 +38,13 @@ from src.providers.llm import UsageTracker, resolve_endpoint
 from src.providers.llm.media import PreparedImage, prepare_model_images
 from src.providers.platform.mentions import qq_ref_msg_idx
 from src.providers.platform.qq_card import extract_qq_card
+from src.providers.platform.qq_forward import (
+    MAX_FORWARD_IMAGES,
+    QQForwardAttachment,
+    extract_qq_forward,
+    is_qq_forward_header,
+    qq_media_fileid,
+)
 
 from .config import plugin_config as config
 from .processors.ai import generate_ai_response
@@ -57,6 +68,7 @@ TZ = ZoneInfo("Asia/Shanghai")
 _URL_RE = re.compile(r"\b(?:https?):\/\/[^\s\/?#]+[^\s]*\b")
 _PDF_RE = re.compile(r"\b(?:https?):\/\/[^\s\/?#]+[^\s]*\.pdf\b", re.IGNORECASE)
 _MAX_IMAGES = 2
+_MAX_FORWARD_IMAGES = 4
 _CARD_PREVIEW_TOKEN = "\x00CARD_PREVIEW\x00"
 
 zssm = on_alconna(
@@ -69,6 +81,7 @@ class _ExtractedMessage:
     display: str
     urls: list[str]
     card_preview_url: str = ""
+    forward_images: list[tuple[str, QQForwardAttachment]] = field(default_factory=list)
     has_non_url_text: bool = False
     unsupported_reason: str | None = None
 
@@ -78,12 +91,13 @@ def _extract_uni_message(
     image_list: list[Image],
     *,
     allow_unsupported: bool = False,
+    token_prefix: str = "FWD",
 ) -> _ExtractedMessage:
     """把消息拆成展示文本、可抓取网页链接与图片。
 
-    QQ 官方结构化卡片（``[卡片消息]``）会单独解析：只把 ``jump_url`` 算作待抓取链接，
-    避免把 ``source_logo`` / ``preview`` 图片地址当网页丢进 Playwright；``preview``
-    则作为可选封面图交给视觉模型看。
+    QQ 官方结构化卡片（``[卡片消息]``）与合并转发（``[...聊天记录]``）会单独解析：
+    剥离图片/视频等 CDN 链接，避免把图床 URL 丢进 Playwright，并把内层图片作为可选
+    视觉素材交给模型看。
     """
     if (card := extract_qq_card(uni_msg)) is not None:
         extras: list[str] = []
@@ -111,6 +125,45 @@ def _extract_uni_message(
             urls=urls,
             card_preview_url=card.preview_url,
             has_non_url_text=has_non_url_text,
+        )
+
+    if (forward := extract_qq_forward(uni_msg)) is not None:
+        extras = []
+        for item in uni_msg:
+            if isinstance(item, Text | Emoji | At | AtAll | Reply):
+                continue
+            if isinstance(item, Image):
+                image_list.append(item)
+                extras.append(f"[图片 {len(image_list)}]")
+            elif not allow_unsupported and isinstance(item, Reference):
+                return _ExtractedMessage("", [], unsupported_reason="不支持引用消息")
+            elif not allow_unsupported and isinstance(item, MarketFace):
+                return _ExtractedMessage("", [], unsupported_reason="不支持商城表情")
+            else:
+                extras.append(str(item))
+
+        forward_images: list[tuple[str, QQForwardAttachment]] = []
+
+        def make_token(index: int, att: QQForwardAttachment) -> str:
+            token = f"\x00{token_prefix}_IMG_{index}\x00"
+            forward_images.append((token, att))
+            return token
+
+        forward_text = forward.format_text(
+            compact=False,
+            max_images=MAX_FORWARD_IMAGES,
+            image_placeholder=make_token,
+        )
+        display = f"{''.join(extras)}\n{forward_text}" if extras else forward_text
+        urls = _URL_RE.findall(display)
+        non_url_text = _URL_RE.sub("", display)
+        for token, _ in forward_images:
+            non_url_text = non_url_text.replace(token, "")
+        return _ExtractedMessage(
+            display=display,
+            urls=urls,
+            forward_images=forward_images,
+            has_non_url_text=bool(non_url_text.strip()),
         )
 
     display = ""
@@ -154,6 +207,30 @@ async def _load_optional_image(
     return prepared_list[0] if prepared_list else None
 
 
+async def _load_forward_image(
+    att: QQForwardAttachment,
+    index: int,
+    cached: tuple[MessageImage, ...] = (),
+) -> PreparedImage | None:
+    """加载合并转发里的单张图片：优先按 URL / fileid / 位置复用磁盘缓存。"""
+    target_fileid = qq_media_fileid(att.url)
+    candidate: MessageImage | None = None
+    for item in cached:
+        cached_url = item.segment.url or ""
+        if cached_url == att.url or (
+            target_fileid and qq_media_fileid(cached_url) == target_fileid
+        ):
+            candidate = item
+            break
+    if candidate is None and 0 <= index < len(cached):
+        candidate = cached[index]
+    if candidate is not None:
+        if (prepared := await image_cache.load(candidate)) is not None:
+            return prepared
+    prepared_list = await prepare_model_images([Image(url=att.url)])
+    return prepared_list[0] if prepared_list else None
+
+
 async def _react(emoji: str, msg_id: str, event: Event, bot: Bot) -> None:
     """用表情回应标记处理进度。
 
@@ -192,6 +269,7 @@ async def handle(
     image_list: list[Image] = []
     cached_reply_images: tuple[MessageImage, ...] = ()
     card_preview_url = ""
+    forward_images: list[tuple[str, QQForwardAttachment, bool]] = []
     msg_urls: list[str] = []
     has_non_url_text = False
 
@@ -216,7 +294,9 @@ async def handle(
             reply_msg_raw = msg.__class__(reply_msg_raw)
 
         reply_msg = UniMessage.generate_sync(message=reply_msg_raw)  # pyright: ignore[reportAttributeAccessIssue]
-        extracted = _extract_uni_message(reply_msg, image_list)
+        extracted = _extract_uni_message(
+            reply_msg, image_list, token_prefix="REPLY_FWD"
+        )
         if extracted.unsupported_reason:
             return await UniMessage(Text(extracted.unsupported_reason)).send(
                 reply_to=Reply(msg_id)
@@ -225,6 +305,9 @@ async def handle(
         msg_urls.extend(extracted.urls)
         if extracted.card_preview_url:
             card_preview_url = extracted.card_preview_url
+        forward_images.extend(
+            (token, att, True) for token, att in extracted.forward_images
+        )
         has_non_url_text = has_non_url_text or extracted.has_non_url_text
         if reply_record is not None and reply_record.images:
             cached_reply_images = reply_record.images
@@ -245,7 +328,10 @@ async def handle(
     # 处理输入内容
     if content.available:
         extracted = _extract_uni_message(
-            content.result, image_list, allow_unsupported=True
+            content.result,
+            image_list,
+            allow_unsupported=True,
+            token_prefix="INPUT_FWD",
         )
         if has_quoted:
             user_prompt += f"<type: interest>\n{extracted.display}\n</type: interest>"
@@ -254,6 +340,9 @@ async def handle(
         msg_urls.extend(extracted.urls)
         if not card_preview_url and extracted.card_preview_url:
             card_preview_url = extracted.card_preview_url
+        forward_images.extend(
+            (token, att, False) for token, att in extracted.forward_images
+        )
         has_non_url_text = has_non_url_text or extracted.has_non_url_text
 
     if not user_prompt and not image_list and not cached_reply_images:
@@ -293,7 +382,12 @@ async def handle(
                 image_inputs.append(f"[图片 {attached_images}]{img.note}：")
             image_inputs.append(img.content)
     if fallback_record is not None and cached_reply_images and endpoint.supports_vision:
-        remaining = _MAX_IMAGES - attached_images
+        fallback_limit = (
+            _MAX_FORWARD_IMAGES
+            if is_qq_forward_header(fallback_record.text)
+            else _MAX_IMAGES
+        )
+        remaining = fallback_limit - attached_images
         if remaining > 0:
             with tracker.stage("读取图片"):
                 for cached_img in cached_reply_images[:remaining]:
@@ -304,6 +398,44 @@ async def handle(
                                 f"[图片 {attached_images}]{prepared.note}："
                             )
                         image_inputs.append(prepared.content)
+
+    # 合并转发里的图片按可选视觉素材加载：优先复用磁盘缓存（避免 rkey 过期），
+    # 超出上限或单张下载失败时退回占位符，不中断对转发正文的解释
+    if forward_images:
+        forward_limit = max(_MAX_IMAGES, _MAX_FORWARD_IMAGES)
+        remaining_forward = max(0, forward_limit - attached_images)
+        to_load = (
+            forward_images[:remaining_forward]
+            if endpoint.supports_vision and remaining_forward > 0
+            else []
+        )
+        loaded_forward: list[PreparedImage | None] = []
+        if to_load:
+            with tracker.stage("读取图片"):
+                loaded_forward = await asyncio.gather(
+                    *(
+                        _load_forward_image(
+                            att,
+                            idx,
+                            cached_reply_images if from_reply else (),
+                        )
+                        for idx, (_, att, from_reply) in enumerate(to_load)
+                    )
+                )
+        loaded_by_token = {
+            token: prepared
+            for (token, _, _), prepared in zip(to_load, loaded_forward, strict=True)
+        }
+        for token, att, _ in forward_images:
+            prepared = loaded_by_token.get(token)
+            if prepared is not None:
+                attached_images += 1
+                user_prompt = user_prompt.replace(token, f"[图片 {attached_images}]", 1)
+                if prepared.note:
+                    image_inputs.append(f"[图片 {attached_images}]{prepared.note}：")
+                image_inputs.append(prepared.content)
+            else:
+                user_prompt = user_prompt.replace(token, f"[{att.kind}]", 1)
 
     # 卡片封面图按可选视觉素材加载：不支持视觉或下载失败时退回纯文本卡片，不中断解释
     if card_preview_url:

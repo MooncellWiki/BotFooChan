@@ -18,12 +18,17 @@ from nonebot_plugin_alconna.uniseg import (
     AtAll,
     Emoji,
     Image,
+    Reply,
     Segment,
     Text,
     UniMessage,
 )
 
 from src.providers.platform.qq_card import extract_qq_card
+from src.providers.platform.qq_forward import (
+    MAX_FORWARD_IMAGES,
+    extract_qq_forward,
+)
 
 from .config import history_config
 from .images import MessageImage
@@ -121,6 +126,19 @@ def render_text(msg: UniMessage) -> str:
             preview_placeholder="[封面图]" if card.preview_url else ""
         )
         return " ".join([*extras, *card_text.split()])
+    if (forward := extract_qq_forward(msg)) is not None:
+        direct_images = list(msg.get(Image))
+        extras = [
+            segment_text(seg)
+            for seg in msg
+            if not isinstance(seg, Text | Emoji | At | AtAll | Reply)
+        ]
+        forward_text = forward.format_text(
+            compact=True,
+            max_images=MAX_FORWARD_IMAGES,
+            start_index=len(direct_images) + 1,
+        )
+        return " ".join([*extras, *forward_text.split()])
     return " ".join("".join(segment_text(seg) for seg in msg).split())
 
 
@@ -154,6 +172,10 @@ class Recorder:
         image_segs = list(msg.get(Image))
         if (card := extract_qq_card(msg)) is not None and card.preview_url:
             image_segs.append(Image(url=card.preview_url))
+        elif (forward := extract_qq_forward(msg)) is not None and forward.images:
+            image_segs.extend(
+                Image(url=att.url) for att in forward.images[:MAX_FORWARD_IMAGES]
+            )
         images = tuple(
             MessageImage(index=index, segment=seg)
             for index, seg in enumerate(image_segs, 1)
