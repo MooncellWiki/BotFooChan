@@ -22,6 +22,7 @@ from .models import ShareClickResponseData
 bili_parse = on_alconna(
     Alconna("bvideo", Args["code?", str]),
     use_cmd_start=True,
+    priority=5,
 )
 bili_parse.shortcut(AV_REGEX, {"args": ["{0}"]})
 bili_parse.shortcut(BV_REGEX, {"args": ["{0}"]})

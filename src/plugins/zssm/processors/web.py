@@ -19,23 +19,20 @@ async def process_web_page(url: str) -> str | None:
         browser = await get_browser()
         # 代理挂在 context 上而不是 browser 上：远程 connect() 不接受 launch 参数
         context = await browser.new_context(proxy=proxy)
-        page = await context.new_page()
-
         try:
-            await page.goto(url, timeout=60000)
-        except Exception as e:
-            logger.opt(exception=e).error(f"打开链接失败: {url}, 错误: {e}")
+            page = await context.new_page()
+            try:
+                await page.goto(url, timeout=60000)
+            except Exception as e:
+                logger.opt(exception=e).error(f"打开链接失败: {url}, 错误: {e}")
+                return None
+
+            page_content = await page.query_selector("html")
+            content_text = None
+            if page_content:
+                content_text = (await page_content.inner_text()).strip() or None
+        finally:
             await context.close()
-            return None
-
-        # 获取页面的内容
-        page_content = await page.query_selector("html")
-        content_text = None
-
-        if page_content:
-            content_text = (await page_content.inner_text()).strip() or None
-
-        await context.close()
 
         if content_text and len(content_text) > config.zssm_web_max_chars:
             logger.info(

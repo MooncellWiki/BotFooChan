@@ -35,7 +35,7 @@ from src.providers.chat_history import (
     scope_id,
 )
 from src.providers.llm import UsageTracker, resolve_endpoint
-from src.providers.llm.media import PreparedImage, prepare_model_images
+from src.providers.llm.media import PreparedImage, prepare_image, prepare_model_images
 from src.providers.platform.mentions import qq_ref_msg_idx
 from src.providers.platform.qq_card import extract_qq_card
 from src.providers.platform.qq_forward import (
@@ -46,7 +46,12 @@ from src.providers.platform.qq_forward import (
     qq_media_fileid,
 )
 
+from .card_handle import resolve_card_proxy
 from .config import plugin_config as config
+from .linkcard import LinkCardError, PostGone
+from .linkcard.sites import x as x_site
+from .linkcard.ssrf import IMAGE_MAX_DOWNLOAD
+from .linkcard.ssrf import download as guarded_download
 from .processors.ai import generate_ai_response
 from .processors.pdf import process_pdf
 from .processors.web import process_web_page
@@ -69,6 +74,7 @@ _URL_RE = re.compile(r"\b(?:https?):\/\/[^\s\/?#]+[^\s]*\b")
 _PDF_RE = re.compile(r"\b(?:https?):\/\/[^\s\/?#]+[^\s]*\.pdf\b", re.IGNORECASE)
 _MAX_IMAGES = 2
 _MAX_FORWARD_IMAGES = 4
+_MAX_X_IMAGES = 4
 _CARD_PREVIEW_TOKEN = "\x00CARD_PREVIEW\x00"
 
 zssm = on_alconna(
@@ -207,6 +213,22 @@ async def _load_optional_image(
     return prepared_list[0] if prepared_list else None
 
 
+async def _load_x_media_image(
+    url: str, *, proxy: str | None = None
+) -> PreparedImage | None:
+    """通过 SSRF 防护客户端下载 X 帖子附图并规整为模型输入，失败返回 None。"""
+    if not url:
+        return None
+    try:
+        raw = await guarded_download(
+            url, IMAGE_MAX_DOWNLOAD, referer="https://x.com/", proxy=proxy
+        )
+    except Exception as exc:
+        logger.warning(f"下载 X 帖子附图失败 {url}: {exc!r}")
+        return None
+    return await asyncio.to_thread(prepare_image, raw)
+
+
 async def _load_forward_image(
     att: QQForwardAttachment,
     index: int,
@@ -283,45 +305,66 @@ async def handle(
         fallback_record = recorder.find(scope, ref_idx)
 
     if reply:
-        reply_msg_raw = reply.msg
-
-        if not reply_msg_raw:
-            return await UniMessage(Text("上一条消息内容为空")).send(
-                reply_to=Reply(msg_id)
-            )
-
-        if isinstance(reply_msg_raw, str):
-            reply_msg_raw = msg.__class__(reply_msg_raw)
-
-        reply_msg = UniMessage.generate_sync(message=reply_msg_raw)  # pyright: ignore[reportAttributeAccessIssue]
-        extracted = _extract_uni_message(
-            reply_msg, image_list, token_prefix="REPLY_FWD"
-        )
-        if extracted.unsupported_reason:
-            return await UniMessage(Text(extracted.unsupported_reason)).send(
-                reply_to=Reply(msg_id)
-            )
-        user_prompt += f"<type: text>\n{extracted.display}\n</type: text>"
-        msg_urls.extend(extracted.urls)
-        if extracted.card_preview_url:
-            card_preview_url = extracted.card_preview_url
-        forward_images.extend(
-            (token, att, True) for token, att in extracted.forward_images
-        )
-        has_non_url_text = has_non_url_text or extracted.has_non_url_text
-        if reply_record is not None and reply_record.images:
-            cached_reply_images = reply_record.images
-    elif fallback_record is not None:
-        fallback_text = fallback_record.text
-        cached_reply_images = fallback_record.images
-        if cached_reply_images and not fallback_text:
-            fallback_text = " ".join(
-                f"[图片 {i}]" for i in range(1, len(cached_reply_images) + 1)
-            )
-        user_prompt += f"<type: text>\n{fallback_text}\n</type: text>"
-        msg_urls.extend(_URL_RE.findall(fallback_text))
-        if _URL_RE.sub("", fallback_text).strip():
+        if reply_record is not None and reply_record.detail:
+            # 引用的是机器人发出的链接卡片，直接展开其记录的原文/译文（不重抓原链）
+            user_prompt += f"<type: text>\n{reply_record.detail}\n</type: text>"
             has_non_url_text = True
+        elif not reply.msg:
+            # Discord 等适配器偶发只下发 Reply(id=...)，优先从会话缓冲捞回原消息
+            if reply_record is not None:
+                fallback_record = reply_record
+                fallback_text = reply_record.text
+                cached_reply_images = reply_record.images
+                if cached_reply_images and not fallback_text:
+                    fallback_text = " ".join(
+                        f"[图片 {i}]" for i in range(1, len(cached_reply_images) + 1)
+                    )
+                user_prompt += f"<type: text>\n{fallback_text}\n</type: text>"
+                msg_urls.extend(_URL_RE.findall(fallback_text))
+                if _URL_RE.sub("", fallback_text).strip():
+                    has_non_url_text = True
+            else:
+                return await UniMessage(Text("上一条消息内容为空")).send(
+                    reply_to=Reply(msg_id)
+                )
+        else:
+            reply_msg_raw = reply.msg
+            if isinstance(reply_msg_raw, str):
+                reply_msg_raw = msg.__class__(reply_msg_raw)
+
+            reply_msg = UniMessage.generate_sync(message=reply_msg_raw)  # pyright: ignore[reportAttributeAccessIssue]
+            extracted = _extract_uni_message(
+                reply_msg, image_list, token_prefix="REPLY_FWD"
+            )
+            if extracted.unsupported_reason:
+                return await UniMessage(Text(extracted.unsupported_reason)).send(
+                    reply_to=Reply(msg_id)
+                )
+            user_prompt += f"<type: text>\n{extracted.display}\n</type: text>"
+            msg_urls.extend(extracted.urls)
+            if extracted.card_preview_url:
+                card_preview_url = extracted.card_preview_url
+            forward_images.extend(
+                (token, att, True) for token, att in extracted.forward_images
+            )
+            has_non_url_text = has_non_url_text or extracted.has_non_url_text
+            if reply_record is not None and reply_record.images:
+                cached_reply_images = reply_record.images
+    elif fallback_record is not None:
+        if fallback_record.detail:
+            user_prompt += f"<type: text>\n{fallback_record.detail}\n</type: text>"
+            has_non_url_text = True
+        else:
+            fallback_text = fallback_record.text
+            cached_reply_images = fallback_record.images
+            if cached_reply_images and not fallback_text:
+                fallback_text = " ".join(
+                    f"[图片 {i}]" for i in range(1, len(cached_reply_images) + 1)
+                )
+            user_prompt += f"<type: text>\n{fallback_text}\n</type: text>"
+            msg_urls.extend(_URL_RE.findall(fallback_text))
+            if _URL_RE.sub("", fallback_text).strip():
+                has_non_url_text = True
 
     has_quoted = reply is not None or fallback_record is not None
 
@@ -463,68 +506,101 @@ async def handle(
         url = msg_urls[0]
         logger.info(f"处理URL: {url}")
 
-        # 尝试检测链接内容类型
-        content_type = ""
-        try:
-            async with httpx.AsyncClient() as client:
-                head_response = await client.head(url, follow_redirects=True)
-                content_type = head_response.headers.get("Content-Type", "").lower()
-                is_pdf = bool(_PDF_RE.match(url)) or "application/pdf" in content_type
-                logger.info(f"链接内容类型: {content_type} - {head_response.url}")
-        except Exception:
-            # 如果HEAD请求失败，使用URL后缀判断
-            is_pdf = bool(_PDF_RE.match(url))
-
-        is_image_url = content_type.startswith("image/")
-        if is_image_url:
-            # 图片直链不交给 Playwright 当网页抓，尽量直接交给视觉模型看
-            img_loaded = False
-            if endpoint.supports_vision and attached_images < _MAX_IMAGES:
-                with tracker.stage("读取图片"):
-                    if (prepared := await _load_optional_image(url)) is not None:
-                        attached_images += 1
-                        user_prompt += f"\n[图片 {attached_images}]"
-                        if prepared.note:
+        x_handled = False
+        if (x_pid := x_site.post_id(url)) is not None:
+            await UniMessage(Text("正在尝试打开链接")).send(reply_to=Reply(msg_id))
+            proxy = resolve_card_proxy()
+            try:
+                with tracker.stage("读取链接"):
+                    x_post = await x_site.read_post(
+                        x_pid,
+                        proxy=proxy,
+                        bearer_token=config.zssm_x_bearer_token,
+                    )
+            except (PostGone, LinkCardError) as exc:
+                # X 链接走专用安全链路，失败不回退到无限制的 Playwright/HEAD
+                if has_non_url_text or attached_images:
+                    user_prompt += (
+                        f"\n<type: web_page, url: {url}>\n"
+                        f"（未能读取该 X 帖子：{exc}，请根据已有的标题、描述、图片"
+                        "或聊天上下文尽量解释，拿不准的直接说明）\n"
+                        "</type: web_page>"
+                    )
+                    x_handled = True
+                else:
+                    return await UniMessage(Text(f"无法读取该 X 帖子：{exc}")).send(
+                        reply_to=Reply(msg_id)
+                    )
+            else:
+                post_media = x_site.images(x_post)[:_MAX_X_IMAGES]
+                attached_map: dict[int, int] = {}
+                if endpoint.supports_vision and post_media:
+                    with tracker.stage("读取图片"):
+                        loaded_x = await asyncio.gather(
+                            *(
+                                _load_x_media_image(media.url, proxy=proxy)
+                                for media in post_media
+                            )
+                        )
+                    for offset, prepared in enumerate(loaded_x):
+                        if prepared is not None:
+                            attached_images += 1
+                            attached_map[offset] = attached_images
                             image_inputs.append(
                                 f"[图片 {attached_images}]{prepared.note}："
                             )
-                        image_inputs.append(prepared.content)
-                        img_loaded = True
-            if not img_loaded and not has_non_url_text and not attached_images:
-                return await UniMessage(Text("无法获取页面内容")).send(
+                            image_inputs.append(prepared.content)
+                x_text = x_site.format_post(x_post, attached_images=attached_map)
+                if len(x_text) > config.zssm_web_max_chars:
+                    x_text = (
+                        x_text[: config.zssm_web_max_chars] + "\n...[内容过长已截断]"
+                    )
+                user_prompt += (
+                    f"\n<type: web_page, url: {x_post.url}>\n"
+                    f"{x_text}\n</type: web_page>"
+                )
+                x_handled = True
+
+        if not x_handled:
+            # 尝试检测链接内容类型
+            content_type = ""
+            try:
+                async with httpx.AsyncClient() as client:
+                    head_response = await client.head(url, follow_redirects=True)
+                    content_type = head_response.headers.get("Content-Type", "").lower()
+                    is_pdf = (
+                        bool(_PDF_RE.match(url)) or "application/pdf" in content_type
+                    )
+                    logger.info(f"链接内容类型: {content_type} - {head_response.url}")
+            except Exception:
+                # 如果HEAD请求失败，使用URL后缀判断
+                is_pdf = bool(_PDF_RE.match(url))
+
+            is_image_url = content_type.startswith("image/")
+            if is_image_url:
+                # 图片直链不交给 Playwright 当网页抓，尽量直接交给视觉模型看
+                img_loaded = False
+                if endpoint.supports_vision and attached_images < _MAX_IMAGES:
+                    with tracker.stage("读取图片"):
+                        if (prepared := await _load_optional_image(url)) is not None:
+                            attached_images += 1
+                            user_prompt += f"\n[图片 {attached_images}]"
+                            if prepared.note:
+                                image_inputs.append(
+                                    f"[图片 {attached_images}]{prepared.note}："
+                                )
+                            image_inputs.append(prepared.content)
+                            img_loaded = True
+                if not img_loaded and not has_non_url_text and not attached_images:
+                    return await UniMessage(Text("无法获取页面内容")).send(
+                        reply_to=Reply(msg_id)
+                    )
+            elif is_pdf:
+                # 处理PDF链接
+                await UniMessage(Text("正在尝试处理PDF文件")).send(
                     reply_to=Reply(msg_id)
                 )
-        elif is_pdf:
-            # 处理PDF链接
-            await UniMessage(Text("正在尝试处理PDF文件")).send(reply_to=Reply(msg_id))
 
-            with tracker.stage("读取链接"):
-                pdf_content = await process_pdf(url)
-            if pdf_content:
-                user_prompt += f"\n<type: pdf, url: {url}>\n{pdf_content}\n</type: pdf>"
-            elif has_non_url_text or attached_images:
-                user_prompt += (
-                    f"\n<type: pdf, url: {url}>\n"
-                    "（未能读取该 PDF 正文，请根据已有的标题、描述、图片或聊天上下文"
-                    "尽量解释，拿不准的直接说明）\n"
-                    "</type: pdf>"
-                )
-            else:
-                return await UniMessage(
-                    Text("无法处理PDF文件，请检查文件是否有效且大小合适")
-                ).send(reply_to=Reply(msg_id))
-        else:
-            # 处理普通网页链接
-            await UniMessage(Text("正在尝试打开链接")).send(reply_to=Reply(msg_id))
-
-            with tracker.stage("读取链接"):
-                page_content = await process_web_page(url)
-            if page_content:
-                user_prompt += (
-                    f"\n<type: web_page, url: {url}>\n{page_content}\n</type: web_page>"
-                )
-            else:
-                # 最后尝试作为PDF处理
                 with tracker.stage("读取链接"):
                     pdf_content = await process_pdf(url)
                 if pdf_content:
@@ -533,15 +609,45 @@ async def handle(
                     )
                 elif has_non_url_text or attached_images:
                     user_prompt += (
-                        f"\n<type: web_page, url: {url}>\n"
-                        "（未能打开该链接获取网页正文，请根据已有的标题、描述、图片"
-                        "或聊天上下文尽量解释，拿不准的直接说明）\n"
-                        "</type: web_page>"
+                        f"\n<type: pdf, url: {url}>\n"
+                        "（未能读取该 PDF 正文，请根据已有的标题、描述、图片或上下文"
+                        "尽量解释，拿不准的直接说明）\n"
+                        "</type: pdf>"
                     )
                 else:
-                    return await UniMessage(Text("无法获取页面内容")).send(
-                        reply_to=Reply(msg_id)
+                    return await UniMessage(
+                        Text("无法处理PDF文件，请检查文件是否有效且大小合适")
+                    ).send(reply_to=Reply(msg_id))
+            else:
+                # 处理普通网页链接
+                await UniMessage(Text("正在尝试打开链接")).send(reply_to=Reply(msg_id))
+
+                with tracker.stage("读取链接"):
+                    page_content = await process_web_page(url)
+                if page_content:
+                    user_prompt += (
+                        f"\n<type: web_page, url: {url}>\n"
+                        f"{page_content}\n</type: web_page>"
                     )
+                else:
+                    # 最后尝试作为PDF处理
+                    with tracker.stage("读取链接"):
+                        pdf_content = await process_pdf(url)
+                    if pdf_content:
+                        user_prompt += (
+                            f"\n<type: pdf, url: {url}>\n{pdf_content}\n</type: pdf>"
+                        )
+                    elif has_non_url_text or attached_images:
+                        user_prompt += (
+                            f"\n<type: web_page, url: {url}>\n"
+                            "（未能打开该链接获取网页正文，请根据已有的标题、描述、图片"
+                            "或聊天上下文尽量解释，拿不准的直接说明）\n"
+                            "</type: web_page>"
+                        )
+                    else:
+                        return await UniMessage(Text("无法获取页面内容")).send(
+                            reply_to=Reply(msg_id)
+                        )
 
     # 如果处理了URL/PDF或图片, 更新反应
     if msg_urls or attached_images:
