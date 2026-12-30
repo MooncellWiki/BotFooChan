@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+html, body {
+  margin: 0;
+  padding: 0;
+  background: #e9eef3;
+  color: #0f1419;
+  font-family: "Sarasa UI SC", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", "Noto Color Emoji", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.lc { width: 600px; max-height: 6000px; overflow: hidden; box-sizing: border-box; padding: 20px; background: #e9eef3; color: #0f1419; font-size: 17px; line-height: 1.55; }
+.lc * { box-sizing: border-box; }
+.lc .card { background: #fff; border-radius: 18px; padding: 22px 24px 16px; box-shadow: 0 2px 10px rgba(15, 20, 25, .08); }
+.lc .post { position: relative; }
+.lc .above { padding: 0 0 18px 58px; font-size: 15.5px; }
+.lc .above::before { content: ""; position: absolute; left: 21px; top: 50px; bottom: 4px; width: 2px; background: #cfd9de; }
+.lc .above > .head .avatar { position: absolute; left: 0; top: 0; }
+.lc .head { display: flex; align-items: center; gap: 12px; min-height: 44px; }
+.lc .avatar { width: 44px; height: 44px; border-radius: 50%; flex: none; object-fit: cover; background: #cfd9de; color: #fff; font-weight: 700; font-size: 20px; line-height: 44px; text-align: center; }
+.lc .names { min-width: 0; line-height: 1.3; }
+.lc .facts { display: flex; flex-wrap: wrap; gap: 0 12px; }
+.lc .name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc .facts, .lc .meta, .lc .more { color: #536471; font-size: 14px; }
+.lc .logo { margin-left: auto; flex: none; height: 24px; }
+.lc .text { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 10px; }
+.lc .title { font-weight: 700; font-size: 1.15em; }
+.lc .main > .text.zh { font-size: 19px; }
+.lc .original { color: #536471; font-size: 14.5px; margin-top: 8px; padding-left: 10px; border-left: 3px solid #dfe5e9; font-weight: 400; font-variant-east-asian: proportional-width; }
+.lc .link { color: var(--link); }
+.lc .withheld { margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: #fff4e5; border: 1px solid #ffd8a8; color: #8a4b08; font-size: 15.5px; }
+.lc .photos { display: grid; gap: 3px; margin-top: 12px; border-radius: 14px; overflow: hidden; border: 1px solid #e1e8ed; }
+.lc .photos.n2, .lc .photos.n3, .lc .photos.n4 { grid-template-columns: 1fr 1fr; }
+.lc .photo { position: relative; background: #f1f4f6; min-height: 60px; }
+.lc .photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.lc .n1 .photo img { height: auto; max-height: 900px; object-fit: contain; }
+.lc .n2 .photo, .lc .n3 .photo, .lc .n4 .photo { height: 230px; }
+.lc .n2 .photo { height: 320px; }
+.lc .n3 .photo:first-child { grid-row: span 2; height: 463px; }
+.lc .badge { position: absolute; left: 10px; bottom: 10px; padding: 1px 8px; border-radius: 6px; background: rgba(0, 0, 0, .72); color: #fff; font-size: 13px; font-weight: 700; }
+.lc .rest { position: absolute; right: 10px; bottom: 10px; padding: 2px 12px; border-radius: 14px; background: rgba(0, 0, 0, .72); color: #fff; font-size: 17px; font-weight: 700; }
+.lc .play { position: absolute; left: 50%; top: 50%; width: 60px; height: 60px; margin: -30px 0 0 -30px; border-radius: 50%; background: var(--color); opacity: .92; border: 3px solid #fff; }
+.lc .play::after { content: ""; position: absolute; left: 21px; top: 15px; border: solid transparent; border-width: 12px 0 12px 19px; border-left-color: #fff; }
+.lc .missing { padding: 20px; color: #536471; font-size: 14px; text-align: center; }
+.lc .option { position: relative; margin-top: 8px; padding: 6px 12px; border-radius: 8px; overflow: hidden; background: #f1f4f6; font-size: 15.5px; display: flex; gap: 12px; }
+.lc .option .bar { position: absolute; left: 0; top: 0; bottom: 0; background: #cfe8fc; }
+.lc .option .label { position: relative; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.lc .option .label small { color: #536471; display: block; font-size: 13.5px; }
+.lc .option .share { position: relative; }
+.lc .note { margin-top: 12px; padding: 10px 14px; border: 1px solid #cfd9de; border-radius: 12px; font-size: 15px; }
+.lc .note b { font-size: 14px; }
+.lc .note .text { margin-top: 4px; }
+.lc .quote { margin-top: 12px; padding: 12px 14px; border: 1px solid #cfd9de; border-radius: 14px; font-size: 15.5px; }
+.lc .quote .head { min-height: 28px; gap: 8px; }
+.lc .quote .avatar { width: 28px; height: 28px; line-height: 28px; font-size: 14px; }
+.lc .quote .names { display: flex; gap: 6px; align-items: baseline; }
+.lc .main > .meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 20px; margin-top: 14px; padding-top: 12px; border-top: 1px solid #eff3f4; }
+.lc .counts { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.lc .count { display: flex; align-items: center; gap: 5px; }
+.lc .count svg { width: 17px; height: 17px; fill: currentColor; }
+.lc .more { margin-top: 6px; }
+.lc .above-more { padding: 0 0 12px 58px; }
+.lc .mark { margin-top: 12px; text-align: center; color: #7b8a96; font-size: 13px; }
+</style>
+</head>
+<body>
+{% from "icons.html.j2" import icons, sites %}
+{% macro words(part, class="") %}
+{% if part.translation %}
+<div class="text zh {{ class }}">{{ part.translation | marked }}</div>
+<div class="text original">{{ part.text | marked }}</div>
+{% else %}
+<div class="text zh {{ class }}">{{ part.text | marked }}</div>
+{% endif %}
+{% if part.left_out %}
+<div class="more">后面还有 {{ part.left_out }} 字，全文见原帖</div>
+{% endif %}
+{% endmacro %}
+{% macro photos(entry) %}
+{% if entry.photos_unreviewed and entry.photos %}
+<div class="more">当前模型不支持看图，未审核图片不显示（共 {{ entry.post.media | length }} 项）</div>
+{% else %}
+{% set shown = pictures(entry).photos %}
+{% if shown %}
+<div class="photos n{{ shown | length }}">
+{% for media in entry.photos %}
+<div class="photo">
+{% if shown[loop.index0] %}<img src="{{ shown[loop.index0] | src }}">{% else %}<div class="missing">图片没有加载出来</div>{% endif %}
+{% if media.kind == "video" and shown[loop.index0] %}<div class="play"></div>{% endif %}
+{% if media.kind == "gif" %}<div class="badge">GIF</div>{% elif media.duration_s %}<div class="badge">{{ media.duration_s | clock }}</div>{% endif %}
+{% if loop.last and entry.more_photos %}<div class="rest">+{{ entry.more_photos }}</div>{% endif %}
+</div>
+{% endfor %}
+</div>
+{% endif %}
+{% endif %}
+{% endmacro %}
+{% macro post(entry, class, logo=False) %}
+{% set p = entry.post %}
+<div class="post {{ class }}">
+<div class="head">
+{% if pictures(entry).avatar %}<img class="avatar" src="{{ pictures(entry).avatar | src }}">{% else %}<div class="avatar">{{ (p.author or p.handle or "?").removeprefix("u/")[0] | upper }}</div>{% endif %}
+<div class="names">
+<div class="name">{{ p.author or p.handle }}</div>
+<div class="facts">
+{% if p.handle %}<div>@{{ p.handle }}</div>{% endif %}
+{% if class != "main" and p.when %}<div>{{ p.when }}</div>{% endif %}
+{% for fact in p.facts %}<div>{{ fact }}</div>{% endfor %}
+</div>
+</div>
+{% if logo %}<svg class="logo" viewBox="{{ sites[p.site].box }}"><path fill="{{ sites[p.site].logo }}" d="{{ sites[p.site].mark }}"/></svg>{% endif %}
+</div>
+{% if entry.withheld %}
+<div class="withheld">{{ entry.withheld }}。原文和图片不显示。</div>
+{% else %}
+{% set votes = entry.parts | selectattr("kind", "equalto", "option") | sum(attribute="votes") %}
+{% for part in entry.parts %}
+{% if part.kind == "option" %}
+{% set share = (100 * part.votes / votes) | round | int if votes else 0 %}
+<div class="option"><div class="bar" style="width: {{ share }}%"></div><div class="label">{{ part.translation or part.text }}{% if part.translation %}<small>{{ part.text }}</small>{% endif %}</div><div class="share">{{ share }}%</div></div>
+{% elif part.kind == "note" %}
+<div class="note"><b>社区笔记</b>{{ words(part) }}</div>
+{% else %}
+{{ words(part, part.kind) }}
+{% endif %}
+{% endfor %}
+{{ photos(entry) }}
+{% if entry.quote %}
+{{ post(entry.quote, "quote") }}
+{% elif p.quote_gone %}
+<div class="quote more">引用的帖子：{{ p.quote_gone }}</div>
+{% endif %}
+{% endif %}
+{% if class == "main" %}
+<div class="meta">
+<div>{{ p.when }}</div>
+<div class="counts">
+{% for c in p.counts %}
+<div class="count"><svg viewBox="0 0 24 24"><path d="{{ icons[c.icon] }}"/></svg>{{ c.shown }}</div>
+{% endfor %}
+</div>
+</div>
+{% if card.more_below %}<div class="more">作者后面还接着发了 {{ card.more_below }} 条</div>{% endif %}
+{% endif %}
+</div>
+{% endmacro %}
+{% set site = sites[card.main.post.site] %}
+<div class="lc" style="--color: {{ site.color }}; --link: {{ site.link }}">
+<div class="card">
+{% if card.skipped_above %}<div class="more above-more">更早还有 {{ card.skipped_above }} 条</div>{% endif %}
+{% for entry in card.above %}
+{{ post(entry, "above", loop.first) }}
+{% endfor %}
+{{ post(card.main, "main", not card.above) }}
+</div>
+<div class="mark">由 {{ bot_name }} 渲染</div>
+</div>
+</body>
+</html>

@@ -44,6 +44,9 @@ dependencies = [
   "unidiff >=0.7.0, <2.0.0",
   "mdit-py-emoji >=0.1.1, <1.0.0",
   "linkify-it-py >=2.0.0, <3.0.0",
+  "curl-cffi >=0.18.0, <1.0.0",
+  "av >=19.1.0, <20.0.0",
+  "socksio >=1.0.0, <2.0.0",
 ]
 
 [tool.uv]
