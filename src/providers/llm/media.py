@@ -9,8 +9,8 @@ Discord 是附件，格式上还可能是模型不认的 BMP/TIFF，或者是多
   Discord 例外：uniseg 转出来的图片只有文件名、没有地址，改由适配器按消息段里的
   地址下载，顺带走上 ``DISCORD_PROXY``
 - 静图规整保证媒体类型落在 JPEG/PNG/GIF/WebP 内，并把过大的图等比缩小；
-- 动图（GIF / Animated WebP）参考 YggdrasilBot 抽帧方案：按时间间隔采样变化帧
-  （最多 16 帧）拼成带帧号与秒数标注的网格图，让视觉模型能看懂动画内容而不只看首帧
+- 动图（GIF / Animated WebP）按时间间隔采样变化帧（最多 16 帧），拼成带帧号与
+  秒数标注的网格图，让视觉模型能看懂动画内容而不只看首帧
 
 限制与计费规则见 https://api-docs.deepseek.com/zh-cn/guides/vision
 """
@@ -63,7 +63,7 @@ MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024
 """直连下载单张图片的最大允许体积，防止异常大图撑爆内存"""
 DOWNLOAD_TIMEOUT = 30.0
 
-# 动图抽帧拼图参数（参考 FYWinds/YggdrasilBot）
+# 动图抽帧拼图参数
 _SHEET_MAX_EDGE = 1568
 _SHEET_MAX_FRAMES = 16
 _SAMPLE_STEP_MS = 100

@@ -74,7 +74,7 @@ def is_same_bot_author(bot: Bot, owner: object) -> bool:
 def is_bot_sender(event: Event, *, check_name_tag: bool = True) -> bool:
     """判断入站消息是不是由另一个机器人发出的（避免多 bot 互相接话循环）。
 
-    参考 YggdrasilBot ``triggers/bots.py``：
+    满足以下任一条件即视为机器人：
     - 平台显式标了 ``author.bot``（QQ 官方群/频道、Discord）或飞书 ``app``
     - 发送者展示名带 ``[bot]`` 标记（可通过 ``check_name_tag=False`` 对超管豁免）
     """

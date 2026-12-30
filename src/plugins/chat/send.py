@@ -1,6 +1,6 @@
 """把回答以自然、可复制的分段纯文本发出去，只在真正需要时才折叠成图片。
 
-参考 OpenClaw 分层 chunking 与 YggdrasilBot 思路，结合 BotFooChan 面向 QQ 官方机器人
+参考 OpenClaw 分层 chunking 思路，结合 BotFooChan 面向 QQ 官方机器人
 / 飞书 / Discord（无 OneBot 合并转发）的实际约束：
 
 1. **三层限制解耦**：
