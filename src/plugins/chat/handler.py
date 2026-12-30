@@ -352,6 +352,10 @@ async def _fetch_quote(
 ) -> Quote | None:
     """提问引用的那条消息；没有引用且缓冲里也找不到时为 None"""
     record = recorder.find(scope, reply_id) if reply_id else None
+    # 链接卡片等由机器人发出的纯图消息，正文摘要和译文记在 detail 里，引用时直接展开
+    if record is not None and record.detail:
+        name = "你自己" if record.is_self else record.name
+        return Quote(name, UniMessage.text(record.detail), cached_images=record.images)
     if reply is not None and reply.msg:
         raw = reply.msg
         if isinstance(raw, str):

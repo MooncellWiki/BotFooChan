@@ -58,6 +58,8 @@ class Record:
     """平台引用索引（如官方 QQ 的 msg_idx / ref_idx），被回复时事件给的是这个"""
     images: tuple[MessageImage, ...] = ()
     """消息里附带的图片元数据（按出现顺序编号，用于按需看图与补捞引用图）"""
+    detail: str = ""
+    """完整展开文本（如链接卡片的原文与译文）；群聊列表仅显 ``text``，被引用时展开"""
 
     def matches_id(self, message_id: str) -> bool:
         return bool(message_id) and (
@@ -201,6 +203,7 @@ class Recorder:
         self_id: str,
         message_id: str = "",
         ref_id: str = "",
+        detail: str = "",
     ) -> Record | None:
         """记下机器人自己的发言，下一轮对话才接得上自己说过的话"""
         return self.push(
@@ -213,6 +216,7 @@ class Recorder:
                 message_id=message_id,
                 is_self=True,
                 ref_id=ref_id,
+                detail=detail,
             ),
         )
 
