@@ -18,8 +18,12 @@ from typing import Literal
 
 from nonebot import logger
 from nonebot.adapters import Bot, Event
+from nonebot.adapters.discord import Bot as DiscordBot
 from nonebot.adapters.qq import Bot as QQBot
 from nonebot_plugin_alconna.uniseg import (
+    At,
+    AtAll,
+    Emoji,
     Image,
     Receipt,
     Reply,
@@ -58,18 +62,27 @@ from src.providers.chat_history import (
 from src.providers.llm import (
     ModelEndpoint,
     create_agent,
-    split_inline_thinking,
+)
+from src.providers.llm.citations import (
+    clean_sections_for_display,
+    extract_response_citations,
 )
 from src.providers.llm.media import PreparedImage, prepare_model_images
 from src.providers.llm.transcript import ToolSection, build_sections
+from src.providers.platform.long_message import CHUNK_LENGTH as DISCORD_HARD_LIMIT
 from src.providers.platform.mentions import extract_reply_info, is_same_bot_author
 from src.providers.platform.qq_card import extract_qq_card
+from src.providers.platform.qq_forward import (
+    MAX_FORWARD_IMAGES,
+    extract_qq_forward,
+)
 from src.providers.user_memory import get_memories
 
-from . import memory_tools, render_tools, super_tools
+from . import memory_tools, render_tools, sources, super_tools
 from .config import chat_config, current_model, get_endpoint, self_name
 from .rule import ignored_ids
-from .send import send_answer
+from .send import DEFAULT_HARD_LIMIT, send_answer
+from .sources import detect_link_intent, source_store
 from .threads import threads
 
 FAILED_REPLY = "脑子卡了一下，等会儿再问我一次吧"
@@ -113,7 +126,10 @@ tell_worker / retry_ticket / cancel_ticket 处理
 - 默认用纯文本自然回复，不要用 Markdown 装饰符（不要 **加粗**、### 标题、\
 无意义的反引号），像真人在群里打字一样，方便群友阅读和复制内容
 - 一两句话能说完的直接一段写完；回答包含多个要点、步骤或既要解释又要给参考内容时，\
-用空行自然分段，系统会按段分成几条连续消息发出去（每段简明扼要，不要整篇糊成一大坨）
+用空行自然分段，系统会按段分成几条连续消息发出去（同一列表的各项用单换行，不要每句都空一行）
+- 平时不要主动在句末贴网址或附加参考来源列表；只有对方明确要链接、出处或原文地址时，\
+才把完整链接单独占一行发出来（不要在链接末尾紧接中文标点）；追问历史回答的出处/链接时，\
+先调用 get_answer_sources 取回准确链接，不要凭记忆手敲
 - 给对方直接复制的指令、代码、模板或 Wikitext 片段，单独放进一个代码块\
 （系统会把它单独发成一条干净消息，方便一键复制）{render_card}
 
@@ -136,7 +152,11 @@ VISION_HISTORY_HINT = (
     "\n- 如果收到的图片附带「动图」抽帧拼图说明，请把它当成同一段连续动画理解，"
     "不要说成多张静图"
 )
-SEARCH_HINT = "\n- 涉及新闻、近期发生的事或你拿不准的事实，先联网搜索再回答，别凭印象说"
+SEARCH_HINT = (
+    "\n- 涉及新闻、近期发生的事或你拿不准的事实，先联网搜索再回答，别凭印象说；"
+    "提来源时自然说出媒体或站点名即可（如「据香港01报道」），不要主动贴一长串网址，"
+    "等对方追问或明确索要链接时再直接发"
+)
 RENDER_CARD_HINT = (
     "\n- 只有在真正需要复杂排版或折叠大段内容时（多列对比表、复杂数学公式、"
     "很长的结构化对照/报告，或群友明确要求发图/做成卡片），才调用 render_markdown "
@@ -277,7 +297,7 @@ def _plain_text(msg: UniMessage) -> str:
 
 
 def _extract_text_and_images(msg: UniMessage) -> tuple[str, list[Image]]:
-    """提取消息正文与附带图片；官 Q 卡片消息会剥离图标 URL 并把封面图作为图片附上。"""
+    """提取消息正文与附带图片；官 Q 卡片与合并转发会剥离冗余 URL 并抽出内层图片。"""
     images = list(msg.get(Image))
     if (card := extract_qq_card(msg)) is not None:
         extras = "".join(
@@ -291,6 +311,20 @@ def _extract_text_and_images(msg: UniMessage) -> tuple[str, list[Image]]:
         text = f"{extras}\n{card_text}" if extras else card_text
         if card.preview_url:
             images.append(Image(url=card.preview_url))
+        return text, images
+    if (forward := extract_qq_forward(msg)) is not None:
+        extras = "".join(
+            segment_text(seg)
+            for seg in msg
+            if not isinstance(seg, Text | Emoji | At | AtAll | Image | Reply)
+        ).strip()
+        forward_text = forward.format_text(
+            compact=False,
+            max_images=MAX_FORWARD_IMAGES,
+            start_index=len(images) + 1,
+        )
+        text = f"{extras}\n{forward_text}" if extras else forward_text
+        images.extend(Image(url=att.url) for att in forward.images[:MAX_FORWARD_IMAGES])
         return text, images
     return _plain_text(msg), images
 
@@ -536,6 +570,8 @@ async def handle(
     )
     memory_tools.register(agent, participants)
     window.register(agent, can_view_images=can_view_images)
+    scope_key = (bot.adapter.get_name(), bot.self_id, scope)
+    source_store.register(agent, scope_key=scope_key, reply_id=reply_id)
     cards = render_tools.CardRegistry()
     if chat_config.render_image:
         cards.register(agent)
@@ -561,6 +597,8 @@ async def handle(
     if trigger_kind == "direct":
         await _react(message_id)
 
+    raw_user_text, _ = _extract_text_and_images(msg)
+    link_intent = detect_link_intent(raw_user_text)
     prompt_input = await _build_prompt(msg, quote, endpoint)
     dynamic_instructions = _context(
         formatted_records=window.format(records),
@@ -606,8 +644,17 @@ async def handle(
     if result is None:
         return
 
-    content, _ = split_inline_thinking(result.output)
-    content = content.strip()
+    new_messages = result.new_messages()
+    strip_inline = (
+        chat_config.source_display in ("on_request", "append")
+        and link_intent != "explicit_links"
+    )
+    extracted = extract_response_citations(
+        new_messages,
+        result.output,
+        strip_inline=strip_inline,
+    )
+    content = extracted.display_text
     if not content and not cards:
         logger.warning("群聊对话返回空内容")
         return
@@ -622,14 +669,36 @@ async def handle(
         memory_tools.TOOL_NAMES
         | super_tools.HIDDEN_TOOL_NAMES
         | render_tools.TOOL_NAMES
+        | sources.TOOL_NAMES
     )
-    sections = [
+    raw_sections = [
         section
         for section in build_sections(
-            result.new_messages(), with_thinking=chat_config.send_thinking
+            new_messages, with_thinking=chat_config.send_thinking
         )
         if not (isinstance(section, ToolSection) and section.name in hidden)
     ]
+    hide_web_sources = (
+        chat_config.source_display == "on_request" and link_intent != "explicit_links"
+    )
+    sections = clean_sections_for_display(
+        raw_sections, content, hide_web_sources=hide_web_sources
+    )
+
+    # 决定是否附带末尾来源块：
+    # - source_display="append" 时统一附带来源；
+    # - 当轮用户明确索要链接但正文漏掉 URL 时，用提取到的引用链接兜底补发。
+    append_sources = []
+    if chat_config.source_display == "append" and link_intent != "explicit_links":
+        append_sources = extracted.sources
+    elif (
+        link_intent == "explicit_links"
+        and extracted.sources
+        and "http://" not in content
+        and "https://" not in content
+    ):
+        cited = [s for s in extracted.sources if s.origin in ("cited", "explicit")]
+        append_sources = (cited or extracted.sources)[:3]
 
     pending_deliveries = [
         b
@@ -644,6 +713,8 @@ async def handle(
         }
     ]
     is_qq = isinstance(bot, QQBot)
+    is_discord = isinstance(bot, DiscordBot)
+    hard_limit = DISCORD_HARD_LIMIT if is_discord else DEFAULT_HARD_LIMIT
     max_messages = chat_config.max_segments
     if is_qq:
         # QQ 官方单条触发消息最多被动回 5 条，有待补发工单时给它留出槽位
@@ -656,17 +727,21 @@ async def handle(
         content,
         sections,
         cards=cards,
+        sources=append_sources,
+        include_source_urls=(link_intent == "explicit_links" or not is_qq),
         is_qq=is_qq,
         max_messages=max_messages,
+        hard_limit=hard_limit,
     )
     delivery.mark_passive_reply_used(scope, count=send_result.passive_slots_used)
 
     all_r_ids: list[str] = []
+    sent_seqs: list[int] = []
     for item in send_result.items:
         r_ids = _receipt_ids(item.receipt)
         primary_id = r_ids[0] if r_ids else ""
         alt_id = r_ids[1] if len(r_ids) > 1 else ""
-        recorder.record_self(
+        rec = recorder.record_self(
             scope,
             name,
             item.record_text,
@@ -674,6 +749,8 @@ async def handle(
             message_id=primary_id,
             ref_id=alt_id,
         )
+        if rec is not None and rec.seq > 0:
+            sent_seqs.append(rec.seq)
         for rid in r_ids:
             if rid not in all_r_ids:
                 all_r_ids.append(rid)
@@ -683,6 +760,15 @@ async def handle(
         all_msgs = result.all_messages()
         for rid in all_r_ids:
             threads.save(scope, rid, all_msgs)
+
+    if extracted.sources and (all_r_ids or sent_seqs):
+        source_store.save(
+            scope_key,
+            summary=content,
+            sources=extracted.sources,
+            msg_ids=all_r_ids,
+            seqs=sent_seqs,
+        )
 
     # 若有因被动窗口过期暂存的未交付工单，本次回复已刷新 QQ 被动窗口，立即补发
     for b in pending_deliveries:

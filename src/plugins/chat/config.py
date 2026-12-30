@@ -31,6 +31,9 @@ class ScopedConfig(BaseModel):
     """单次回答的最大 token 数；anthropic 协议不设时只有 4096，长回答会被截断"""
     web_search: bool = False
     """启用服务商内置的联网搜索（需模型与调用协议支持，见 providers.llm）"""
+    source_display: Literal["on_request", "inline", "append"] = "on_request"
+    """联网搜索来源展示方式：on_request 默认隐藏自动行内引用，用户追问/索要时再发链接；
+    inline 保留清理后的行内链接；append 剥离行内引用并在末尾统一附参考来源"""
     max_images: int = Field(default=4, ge=0)
     """单次最多交给模型几张图片（仅对支持图片输入的模型生效），0 为不看图"""
     render_image: bool = True
